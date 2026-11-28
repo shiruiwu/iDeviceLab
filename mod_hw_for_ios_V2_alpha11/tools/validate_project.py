@@ -125,7 +125,7 @@ check('"/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"' in 
 hook_filter_path = ROOT / "layout/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
 hook_filter = plistlib.loads(hook_filter_path.read_bytes())
 hook_filter_config = hook_filter.get("Filter", {})
-check(hook_filter_config.get("Mode") == "Any" and "com.apple.UIKit" in hook_filter_config.get("Bundles", []),
+check(hook_filter_config.get("Mode") == "Any" and "com.apple.UIKit" in hook_filter_config.get("Bundles", []) and "com.apple.AuthKit" in hook_filter_config.get("Bundles", []),
       "Substrate filter loads the Hook in UIKit apps while retaining explicit daemon targets")
 check("IsHexStringOfLength(str, 12)" in gestalt_source and "IsHexStringOfLength(hex, 40)" in gestalt_source,
       "Hardware-address and UDID hex inputs require exact lengths and hexadecimal characters")
