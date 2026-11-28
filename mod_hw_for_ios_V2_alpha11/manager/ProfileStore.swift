@@ -149,8 +149,6 @@ final class ProfileStore: ObservableObject {
         profile.uniqueDeviceID = random(40, from: hexadecimal)
         profile.productId = random(12, from: hexadecimal)
         profile.uniqueChipId = random(12, from: hexadecimal)
-        profile.productType = "iPhone13,2"
-        profile.hwModelStr = "D53gAP"
         profile.idfa = UUID().uuidString
         profile.idfv = UUID().uuidString
         profile.uniqueDeviceIDData = true
@@ -226,6 +224,11 @@ final class ProfileStore: ObservableObject {
         var seen = Set<UUID>()
         return input.map { original in
             var item = original
+            if item.deviceModel != "iPhone 12", item.productType == "iPhone13,2", item.hwModelStr == "D53gAP",
+               let hardware = DeviceProfile.hardwareByModel[item.deviceModel] {
+                item.productType = hardware.product
+                item.hwModelStr = hardware.board
+            }
             if !seen.insert(item.id).inserted { item.id = UUID(); seen.insert(item.id) }
             item.latitude = min(90, max(-90, item.latitude))
             item.longitude = min(180, max(-180, item.longitude))
