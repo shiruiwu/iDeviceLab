@@ -65,28 +65,77 @@ struct ProfileManagerView: View {
     }
 
     private var appBindingForm: some View {
-        Form {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
             if let profile = store.selectedProfile {
-                Section {
+                managementCard {
+                    Label("当前测试环境", systemImage: "iphone.gen3")
+                        .font(.headline)
                     Picker("当前配置", selection: Binding(
                         get: { store.selectedID ?? profile.id },
                         set: { store.selectedID = $0 }
                     )) {
                         ForEach(store.profiles) { item in Text(item.name).tag(item.id) }
                     }
+                    .pickerStyle(.menu)
                     Button {
                         showingDeviceEditor = true
                     } label: {
-                        Label("编辑设备配置", systemImage: "slider.horizontal.3")
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Label("编辑设备参数与 Hook 标识", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
                     }
                     .buttonStyle(.borderedProminent)
-                } header: {
-                    Text("当前测试环境")
-                } footer: {
-                    Text("设备参数保存在本机配置中。应用 Hook 前可在下一页编辑并检查参数。")
+                    Text("\(profile.deviceModel) · iOS \(profile.iosVersion) · \(DeviceProfile.regionDisplay(profile.region))")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                appBindingSection(profile: profile)
+
+                managementCard {
+                    Label("添加应用", systemImage: "app.badge.plus").font(.headline)
+                    if !availableApps.isEmpty {
+                        Picker("从 Core 应用清单选择", selection: $newAppBundleID) {
+                            Text("手动填写").tag("")
+                            ForEach(availableApps) { app in Text(app.name).tag(app.bundleIdentifier) }
+                        }
+                        .pickerStyle(.menu)
+                        .onChange(of: newAppBundleID) { value in
+                            if let app = availableApps.first(where: { $0.bundleIdentifier == value }) { newAppName = app.name }
+                        }
+                    }
+                    TextField("应用名称", text: $newAppName).textFieldStyle(.roundedBorder)
+                    TextField("Bundle ID（应用标识符）", text: $newAppBundleID)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+                    Button {
+                        store.addManagedApp(name: newAppName, bundleIdentifier: newAppBundleID)
+                        newAppName = ""
+                        newAppBundleID = ""
+                    } label: {
+                        Label("添加并绑定当前配置", systemImage: "link")
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(newAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newAppBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text("已登记应用").font(.headline)
+                        Spacer()
+                        Text("\(store.managedApps.count)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    }.padding(.horizontal, 4)
+                    if store.managedApps.isEmpty {
+                        managementCard {
+                            Text("还没有登记应用").font(.subheadline.weight(.medium))
+                            Text("选择 Core 清单中的应用，或手动填写名称和 Bundle ID。")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(store.managedApps) { app in
+                            managementCard { managedAppRow(app) }
+                        }
+                    }
+                }
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "square.stack.3d.up").font(.largeTitle).foregroundStyle(.secondary)
@@ -98,10 +147,19 @@ struct ProfileManagerView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 260)
             }
+            }
+            .padding(16)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(Color(uiColor: .secondarySystemBackground))
+        .background(Color(uiColor: .systemGroupedBackground))
+    }
+
+    private func managementCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12, content: content)
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(uiColor: .secondarySystemGroupedBackground))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: .black.opacity(0.06), radius: 8, y: 3)
     }
 
     private func deviceEditorForm(profile: DeviceProfile) -> some View {
