@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - mod-hw-alpha11
+      - rebuild/device-management
 
 permissions:
   contents: read
