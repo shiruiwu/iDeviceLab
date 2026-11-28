@@ -2,6 +2,7 @@
 # Clear one installed app's local data container after making a verified backup.
 # Queues private, non-synchronizable Keychain cleanup for the next target-app launch. App Groups and server-side data are not touched.
 set -eu
+fail() { echo "清理中止：$*" >&2; exit 1; }
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- /var/jb 2>/dev/null && pwd -P) || exit 1
@@ -11,7 +12,6 @@ BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 SNAPSHOT_ROOT="$BACKUP_ROOT/cleanup-snapshots"
 
-fail() { echo "清理中止：$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail '请以 root 权限运行。'
 [ "$#" -eq 2 ] && [ "$2" = '--confirm' ] || {
   echo '用法：mod-hw-app-clean <bundle.identifier> --confirm' >&2
@@ -160,6 +160,8 @@ fi
 # Queue Keychain cleanup for execution inside the target app process. This is
 # deliberately limited to the app's private application-identifier access group;
 # shared groups and iCloud-synchronizable items are excluded.
+[ ! -L "$MATCH/Library" ] || fail 'Library 目录是符号链接；已触发自动回滚。'
+mkdir -p "$MATCH/Library" || fail '无法创建 Library 目录；已触发自动回滚。'
 CACHE_DIR="$MATCH/Library/Caches"
 mkdir -p "$CACHE_DIR" || fail '无法创建目标 App 的 Keychain 清理任务目录；已触发自动回滚。'
 [ -d "$MATCH/Library" ] && [ ! -L "$MATCH/Library" ] || fail 'Library 目录不安全；已触发自动回滚。'
