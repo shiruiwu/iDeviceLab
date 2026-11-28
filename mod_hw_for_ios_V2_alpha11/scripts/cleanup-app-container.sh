@@ -4,7 +4,8 @@
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
-JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
+JBROOT=$(CDPATH= cd -- /var/jb 2>/dev/null && pwd -P) || exit 1
+[ -d "$JBROOT/Library/MobileSubstrate/DynamicLibraries" ] || fail "无法定位当前越狱 Bootstrap 的动态库目录。"
 APP_ROOT='/var/mobile/Containers/Data/Application'
 BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
