@@ -46,6 +46,8 @@ static void *MGSymbolCallable(void *pointer) {
 #import <stdio.h>
 
 #include <sys/sysctl.h>
+#include <sys/utsname.h>
+#include <errno.h>
 #include <sys/types.h>
 #include <sys/param.h>
 #include <sys/ioctl.h>
@@ -798,44 +800,28 @@ void initGlobalSysCtl() {
 //sysctlbyname
 //////////////////////////////////////////////////////////
 static int (*orig_sysctlbyname)(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) = NULL;
-static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen){
-  int ReturnValue = 0;
-  if(oldp && oldlenp) {
-    if(!strcmp(name, "hw.model") && ModelDataLen) {
-      strlcpy(oldp, ModelData, ModelDataLen);
-      *oldlenp = ModelDataLen;
-      return ReturnValue;
-    } 
-    else if(!strcmp(name, "hw.machine") && MachineDataLen) {
-      strlcpy(oldp, MachineData, MachineDataLen);
-      *oldlenp = MachineDataLen;
-      return ReturnValue;
-    }
-  } 
-  else if(!oldp && oldlenp) {
-    if(!strcmp(name, "hw.model") && ModelDataLen) {
-      *oldlenp = ModelDataLen;
-      return ReturnValue;
-    } 
-    else if(!strcmp(name, "hw.machine") && MachineDataLen) {
-      *oldlenp = MachineDataLen;
-      return ReturnValue;
-    }
+static int CopyModelValue(const char *value, size_t length, void *oldp, size_t *oldlenp) {
+  if (oldp == NULL) {
+    *oldlenp = length;
+    return 0;
   }
-  // size_t size;
-  // orig_sysctlbyname(name, NULL, &size, NULL, 0);
-  ReturnValue = orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
-  // if (oldp != NULL) {
-  //   NSLog(@"hook_sysctlbyname %s:%s", name, oldp);
-  // }
-  // if (name!=NULL && (!strcmp(name, "hw.machine") || !strcmp(name, "hw.product") || !strcmp(name, "hw.model") || !strcmp(name, "hw.target"))){
-  //   char *machine = malloc(*oldlenp + 1);
-  //   memset(machine, 0, *oldlenp + 1);
-  //   strlcpy(machine, oldp, size);
-  //   NSLog(@"hook_sysctlbyname %s:%s:%d\0", name, machine, size);
-  //   free(machine);
-  // }
-  return ReturnValue;
+  size_t capacity = *oldlenp;
+  *oldlenp = length;
+  if (capacity < length) {
+    errno = ENOMEM;
+    return -1;
+  }
+  memcpy(oldp, value, length);
+  return 0;
+}
+static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen){
+  if (name != NULL && oldlenp != NULL && newp == NULL) {
+    if (strcmp(name, "hw.model") == 0 && ModelDataLen > 0)
+      return CopyModelValue(ModelData, (size_t)ModelDataLen, oldp, oldlenp);
+    if (strcmp(name, "hw.machine") == 0 && MachineDataLen > 0)
+      return CopyModelValue(MachineData, (size_t)MachineDataLen, oldp, oldlenp);
+  }
+  return orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
 }
 
 static void hook_sysctlbyname() {
@@ -847,15 +833,27 @@ static void hook_sysctlbyname() {
 //////////////////////////////////////////////////////////
 static int (*orig_sysctl)(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) = NULL;
 int replace_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
-  int ReturnValue = 0;
-  ReturnValue = orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen);
-  if (namelen == 2 && name[0] == CTL_HW && (name[1] == HW_MACHINE || name[1] == HW_MODEL)) {
-    NSLog(@"hook_sysctl name=%p oldp=%p", (void *)name, oldp);
+  if (name != NULL && namelen == 2 && name[0] == CTL_HW &&
+      oldlenp != NULL && newp == NULL) {
+    if (name[1] == HW_MACHINE && MachineDataLen > 0)
+      return CopyModelValue(MachineData, (size_t)MachineDataLen, oldp, oldlenp);
+    if (name[1] == HW_MODEL && ModelDataLen > 0)
+      return CopyModelValue(ModelData, (size_t)ModelDataLen, oldp, oldlenp);
   }
-  return ReturnValue;
+  return orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen);
 }
 static void hook_sysctl() {
   CallMSHookFunction((void*)sysctl, (void*)replace_sysctl, (void**)&orig_sysctl);
+}
+static int (*orig_uname)(struct utsname *name) = NULL;
+static int replace_uname(struct utsname *name) {
+  int result = orig_uname(name);
+  if (result == 0 && name != NULL && MachineDataLen > 0)
+    strlcpy(name->machine, MachineData, sizeof(name->machine));
+  return result;
+}
+static void hook_uname() {
+  CallMSHookFunction((void*)uname, (void*)replace_uname, (void**)&orig_uname);
 }
 
 //////////////////////////////////////////////////////////
@@ -1073,6 +1071,8 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
   initGlobalSysCtl();
   MobileGestaltHooker();
   hook_sysctlbyname();
+  hook_sysctl();
+  hook_uname();
   CTMobileEquipmentInfo_setIMEI();
   CTMobileEquipmentInfo_setMEID();
   HOOK_IDFA();
