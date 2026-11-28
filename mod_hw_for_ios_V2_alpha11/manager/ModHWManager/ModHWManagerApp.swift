@@ -19,48 +19,10 @@ final class ModHWManagerAppDelegate: UIResponder, UIApplicationDelegate {
     ) -> Bool {
         let controller = UIViewController()
         controller.view.backgroundColor = .systemBackground
-
-        let title = UILabel()
-        title.text = "mod_hw 管理器"
-        title.font = .boldSystemFont(ofSize: 30)
-        title.textAlignment = .center
-
-        let detail = UILabel()
-        detail.text = "UIKit 启动诊断页 · Build 11\n设备：\(UIDevice.current.model)\niOS：\(UIDevice.current.systemVersion)\n若此页面可见，说明应用已通过系统加载并完成 UIKit 启动。"
-        detail.font = .systemFont(ofSize: 15)
-        detail.textColor = .secondaryLabel
-        detail.textAlignment = .center
-        detail.numberOfLines = 0
-
-        let button = UIButton(type: .system)
-        button.setTitle("进入完整管理器", for: .normal)
-        button.titleLabel?.font = .boldSystemFont(ofSize: 18)
-        button.backgroundColor = .systemBlue
-        button.setTitleColor(.white, for: .normal)
-        button.layer.cornerRadius = 12
-        button.contentEdgeInsets = UIEdgeInsets(top: 15, left: 24, bottom: 15, right: 24)
-        button.addTarget(self, action: #selector(enterFullManager), for: .touchUpInside)
-
-        let stack = UIStackView(arrangedSubviews: [title, detail, button])
-        stack.axis = .vertical
-        stack.spacing = 24
-        stack.alignment = .fill
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        controller.view.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -28),
-            stack.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor)
-        ])
-
         window = UIWindow(frame: UIScreen.main.bounds)
         window?.rootViewController = controller
         window?.makeKeyAndVisible()
-        if ProcessInfo.processInfo.arguments.contains("--idevelab-ci-full-manager") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-                self?.enterFullManager()
-            }
-        }
+        enterFullManager()
         return true
     }
 
@@ -173,55 +135,20 @@ struct ContentView: View {
     @State private var recordFilter = "全部"
 
     var body: some View {
-        TabView {
-            NavigationStack { homePage }
-                .tabItem { Label("首页", systemImage: "house.fill") }
-            NavigationStack { recordsPage }
-                .tabItem { Label("记录", systemImage: "clock.arrow.circlepath") }
-            NavigationStack { settingsPage }
-                .tabItem { Label("设置", systemImage: "gearshape.fill") }
-            NavigationStack { aboutPage }
-                .tabItem { Label("关于", systemImage: "info.circle.fill") }
-        }
-        .tint(Color(red: 0.10, green: 0.43, blue: 0.92))
-        .fileImporter(isPresented: $importOpen, allowedContentTypes: [.propertyList, .data]) { result in
-            importPlist(result)
-        }
-        .fileExporter(
-            isPresented: $exportOpen,
-            document: RawPlistDocument(data: importedData ?? Data()),
-            contentType: .propertyList,
-            defaultFilename: backupName
-        ) { result in
-            switch result {
-            case .success(let url):
-                status = exportAsPerAppProfile
-                    ? "分应用配置文件已导出：\(url.lastPathComponent)"
-                    : "原始备份已导出：\(url.lastPathComponent)"
-            case .failure(let error): status = "文件导出失败：\(error.localizedDescription)"
+        ProfileManagerView(
+            availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
+            onOperation: { action, success, detail in
+                recordOperation(action, target: "改机管理", success: success, detail: detail)
             }
-            exportAsPerAppProfile = false
-        }
+        )
+        .environmentObject(profileStore)
+        .tint(Color(red: 0.10, green: 0.43, blue: 0.92))
         .task {
-            loadOperationRecords()
-            // Start the UI immediately. Probe Core first; do not fan out seven
-            // localhost requests while the jailbreak service may still be starting.
             checkCore()
             checkMaintenanceHelper()
             try? await Task.sleep(nanoseconds: 3_500_000_000)
-            guard coreStatus.contains("已连接") else {
-                appInventoryStatus = "Core 未连接，暂不读取应用清单"
-                systemStatus = "Core 未连接，设备信息暂不可用"
-                toolsStatus = "Core 未连接，维护工具暂不可用"
-                profilesStatus = "Core 未连接，配置清单暂不可用"
-                backupsStatus = "Core 未连接，备份清单暂不可用"
-                return
-            }
+            guard coreStatus.contains("已连接") else { return }
             fetchInstalledApps()
-            fetchSystemSummary()
-            fetchMaintenanceTools()
-            fetchAppProfiles()
-            fetchBackups()
         }
     }
 

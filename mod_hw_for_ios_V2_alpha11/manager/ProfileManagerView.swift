@@ -61,7 +61,7 @@ struct ProfileManagerView: View {
                 Text(pendingApplyBundleID == "__global__" ? "将把当前配置写入全局 Hook 配置文件。旧文件会先备份；重新启动需要应用全局配置的目标应用后生效。" : "将把当前配置写入所选应用的分应用 Hook 配置文件。旧文件会先备份；强制关闭并重新打开目标应用后生效。")
             }
         }
-        .accentColor(.cyan)
+        .tint(Color(red: 0.10, green: 0.43, blue: 0.92))
     }
 
     private var appBindingForm: some View {
@@ -99,6 +99,7 @@ struct ProfileManagerView: View {
                 .frame(maxWidth: .infinity, minHeight: 260)
             }
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .secondarySystemBackground))
     }
@@ -112,6 +113,7 @@ struct ProfileManagerView: View {
             randomizationSection
             backupSection
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color(uiColor: .secondarySystemBackground))
     }
@@ -466,7 +468,7 @@ private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text("iDevice Lab").font(.largeTitle.bold()).foregroundColor(.white)
-                Text("设备配置管理").font(.caption2).tracking(2).foregroundColor(.white.opacity(0.82))
+                Text("设备配置管理 · 改机管理").font(.caption).tracking(1).foregroundColor(.white.opacity(0.88))
             }
             Spacer()
             Button { store.addProfile() } label: {
