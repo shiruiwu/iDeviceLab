@@ -34,8 +34,10 @@
 // SecTask declarations are provided here because some public iOS SDK revisions
 // omit the private SecTask header while Security.framework exports these APIs.
 typedef struct __SecTask *SecTaskRef;
-extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
-extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+extern "C" {
+SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+}
 #include <unistd.h>
 #include <pwd.h>
 
