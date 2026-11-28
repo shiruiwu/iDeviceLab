@@ -546,8 +546,10 @@ if app_cleanup.is_file():
 manager_source = ROOT / "manager/ModHWManager/ModHWManagerApp.swift"
 if manager_source.is_file():
     manager_text = manager_source.read_text()
-    check("钥匙串清理任务已排队。请打开目标 App 一次" not in manager_text,
-          "Manager displays the cleanup script's actual Keychain status instead of assuming it was queued")
+    check("钥匙串清理任务已排队。请打开目标 App 一次" not in manager_text and
+          "Keychain 清理是附加步骤" in manager_text and
+          "若未排队，App 本地数据清理仍会成功" in manager_text,
+          "Manager describes Keychain as optional and reports the cleanup script actual status")
 
 if app_restore.is_file():
     src = app_restore.read_text()

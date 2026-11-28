@@ -646,7 +646,7 @@ struct ContentView: View {
                             Label("清理前自动备份并校验 SHA-256", systemImage: "checkmark.shield.fill").foregroundStyle(.blue)
                             Label("失败时从清理前快照自动回滚", systemImage: "arrow.uturn.backward.circle.fill").foregroundStyle(.blue)
                             Divider()
-                            Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
+                            Text("Keychain 清理是附加步骤：只有任务成功排队后，才会在目标 App 下次启动时尝试清理其私有 application-identifier 访问组的本机条目。若未排队，App 本地数据清理仍会成功，具体原因会显示在执行结果中。共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据不在清理范围内；此功能不能等同于刷机。")
                                 .font(.footnote).foregroundStyle(.secondary)
                             Button(maintenanceRunning ? "正在清理…" : "立即清理") {
                                 pendingMaintenanceAction = "clean"
@@ -678,7 +678,7 @@ struct ContentView: View {
             Button("确认清理并自动备份", role: .destructive) { performMaintenance("clean") }
             Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
         } message: {
-            Text("此操作将清空所选应用的本地数据容器，并在目标 App 下次启动时删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
+            Text("此操作将先备份并清空所选应用的本地数据容器；随后尝试排队 Keychain 清理。只有排队成功，目标 App 下次启动时才会尝试删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
