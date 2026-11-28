@@ -57,6 +57,7 @@ static void *MGSymbolCallable(void *pointer) {
 #include <execinfo.h>
 #include <signal.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
 #include <CoreFoundation/CFData.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreFoundation/CFString.h>
@@ -77,6 +78,7 @@ static BOOL gModHWConfigLoaded = NO;
 static BOOL gModHWMGCopyAnswerInstalled = NO;
 static BOOL gModHWMGCopyMultipleAnswersInstalled = NO;
 static BOOL gModHWSysctlByNameInstalled = NO;
+static NSDictionary *gModHWFieldTests = nil;
 
 OBJC_EXPORT const char *object_getClassName(id obj);
 
@@ -475,6 +477,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       @"mgCopyAnswerInstalled": @(gModHWMGCopyAnswerInstalled),
       @"mgCopyMultipleAnswersInstalled": @(gModHWMGCopyMultipleAnswersInstalled),
       @"sysctlByNameInstalled": @(gModHWSysctlByNameInstalled),
+      @"fieldTests": gModHWFieldTests ?: @{},
       @"processID": @(getpid()),
       @"timestamp": [NSDate date]
     };
@@ -498,12 +501,20 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
         address.sin_port = htons(18081);
         address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+          NSMutableArray<NSString *> *testTokens = [NSMutableArray array];
+          for (NSString *key in [[gModHWFieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+            NSString *result = gModHWFieldTests[key];
+            if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] || [result isEqualToString:@"unavailable"])
+              [testTokens addObject:[NSString stringWithFormat:@"%@:%@", key, result]];
+          }
+          NSString *fieldTests = [testTokens componentsJoinedByString:@","];
+          NSString *encodedTests = [fieldTests stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
           NSString *target = [NSString stringWithFormat:
-              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f",
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@",
               bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
               gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
               gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
-              getpid(), [NSDate date].timeIntervalSince1970];
+              getpid(), [NSDate date].timeIntervalSince1970, encodedTests];
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
@@ -1208,6 +1219,96 @@ static void ProcessPendingKeychainCleanup(void) {
 //////////////////////////////////////////////////////////
 //_MSInitialize
 //////////////////////////////////////////////////////////
+static NSString *HookSelfTestResult(BOOL success) { return success ? @"pass" : @"fail"; }
+
+static NSDictionary *RunHookFieldSelfTest(void) {
+  NSMutableDictionary *results = [NSMutableDictionary dictionary];
+  @autoreleasepool {
+    void *gestaltHandle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY | RTLD_LOCAL);
+    typedef CFTypeRef (*MGCopyAnswerFunction)(CFStringRef);
+    MGCopyAnswerFunction copyAnswer = (MGCopyAnswerFunction)dlsym(RTLD_DEFAULT, "MGCopyAnswer");
+    if (!copyAnswer && gestaltHandle) copyAnswer = (MGCopyAnswerFunction)dlsym(gestaltHandle, "MGCopyAnswer");
+
+    NSArray<NSString *> *gestaltFields = @[
+      @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
+      @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"UniqueDeviceIDData",
+      @"ProductId", @"UniqueChipId", @"ProductType", @"HWModelStr",
+      @"WifiAddressData", @"BluetoothAddressData"
+    ];
+    for (NSString *key in gestaltFields) {
+      id expected = cf_device[key];
+      if (!expected || CFGetTypeID((__bridge CFTypeRef)expected) == CFBooleanGetTypeID()) continue;
+      NSString *testKey = [@"MG." stringByAppendingString:key];
+      if (!gModHWMGCopyAnswerInstalled || !copyAnswer) {
+        results[testKey] = @"unavailable";
+        continue;
+      }
+      CFStringRef question = CFStringCreateWithCString(kCFAllocatorDefault, key.UTF8String, kCFStringEncodingUTF8);
+      CFTypeRef actual = question ? copyAnswer(question) : NULL;
+      BOOL matches = actual && CFGetTypeID(actual) == CFGetTypeID((__bridge CFTypeRef)expected) &&
+                     CFEqual(actual, (__bridge CFTypeRef)expected);
+      results[testKey] = HookSelfTestResult(matches);
+      if (actual) CFRelease(actual);
+      if (question) CFRelease(question);
+    }
+
+    for (NSArray<NSString *> *mapping in @[
+        @[@"ProductType", @"hw.machine"],
+        @[@"HWModelStr", @"hw.model"]
+    ]) {
+      NSString *field = mapping[0], *sysctlName = mapping[1];
+      NSString *expected = [cf_device[field] isKindOfClass:NSString.class] ? cf_device[field] : nil;
+      if (!expected) continue;
+      NSString *testKey = [NSString stringWithFormat:@"sysctl.%@", sysctlName];
+      if (!gModHWSysctlByNameInstalled) {
+        results[testKey] = @"unavailable";
+        continue;
+      }
+      size_t length = 0;
+      NSString *actualString = nil;
+      if (sysctlbyname(sysctlName.UTF8String, NULL, &length, NULL, 0) == 0 && length > 0 && length < 256) {
+        char value[256] = {0};
+        if (sysctlbyname(sysctlName.UTF8String, value, &length, NULL, 0) == 0)
+          actualString = [NSString stringWithUTF8String:value];
+      }
+      results[testKey] = HookSelfTestResult([actualString isEqualToString:expected]);
+    }
+
+    NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;
+    if (phone.length > 0) {
+      void *telephony = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
+      typedef CFStringRef (*CopyPhoneNumberFunction)(void);
+      CopyPhoneNumberFunction copyPhone = (CopyPhoneNumberFunction)dlsym(RTLD_DEFAULT, "_CTSettingCopyMyPhoneNumber");
+      if (!copyPhone && telephony) copyPhone = (CopyPhoneNumberFunction)dlsym(telephony, "_CTSettingCopyMyPhoneNumber");
+      if (!copyPhone) {
+        results[@"CoreTelephony.PhoneNumber"] = @"unavailable";
+      } else {
+        CFStringRef actual = copyPhone();
+        results[@"CoreTelephony.PhoneNumber"] = HookSelfTestResult(actual &&
+            CFGetTypeID(actual) == CFStringGetTypeID() && CFEqual(actual, (__bridge CFStringRef)phone));
+        if (actual) CFRelease(actual);
+      }
+    }
+
+    id (*sendObjectMessage)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    NSString *idfa = [cf_device[@"IDFA"] isKindOfClass:NSString.class] ? cf_device[@"IDFA"] : nil;
+    if (idfa.length > 0) {
+      Class managerClass = NSClassFromString(@"ASIdentifierManager");
+      id manager = managerClass ? sendObjectMessage(managerClass, NSSelectorFromString(@"sharedManager")) : nil;
+      id actual = manager ? sendObjectMessage(manager, NSSelectorFromString(@"advertisingIdentifier")) : nil;
+      results[@"API.IDFA"] = actual ? HookSelfTestResult([[actual UUIDString] caseInsensitiveCompare:idfa] == NSOrderedSame) : @"unavailable";
+    }
+    NSString *idfv = [cf_device[@"IDFV"] isKindOfClass:NSString.class] ? cf_device[@"IDFV"] : nil;
+    if (idfv.length > 0) {
+      Class deviceClass = NSClassFromString(@"UIDevice");
+      id device = deviceClass ? sendObjectMessage(deviceClass, NSSelectorFromString(@"currentDevice")) : nil;
+      id actual = device ? sendObjectMessage(device, NSSelectorFromString(@"identifierForVendor")) : nil;
+      results[@"API.IDFV"] = actual ? HookSelfTestResult([[actual UUIDString] caseInsensitiveCompare:idfv] == NSOrderedSame) : @"unavailable";
+    }
+  }
+  return [results copy];
+}
+
 // UIKit processes are admitted by the Substrate filter, but only processes with a valid profile install hooks.
 __attribute__((__constructor__)) static void _MSInitialize(void) {
   ProcessPendingKeychainCleanup();
@@ -1227,6 +1328,7 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
   CTMobileEquipmentInfo_setMEID();
   HOOK_IDFA();
   HOOK_IDFV();
+  gModHWFieldTests = RunHookFieldSelfTest();
   WriteModHWRuntimeStatus(@"hooks-initialized");
 }
 //////////////////////////////////////////////////////////

@@ -379,6 +379,27 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
             return @{ @"ok": @NO, @"error": @"Hook 布尔状态无效。" };
         values[key] = @([value boolValue]);
     }
+    NSMutableDictionary *fieldTests = [NSMutableDictionary dictionary];
+    NSString *fieldTestText = HookReportValue(components, @"fieldTests") ?: @"";
+    NSSet *allowedFieldTests = [NSSet setWithArray:@[
+        @"MG.SerialNumber", @"MG.InternationalMobileEquipmentIdentity", @"MG.MobileEquipmentIdentifier",
+        @"MG.WifiAddress", @"MG.BluetoothAddress", @"MG.UniqueDeviceID", @"MG.UniqueDeviceIDData",
+        @"MG.ProductId", @"MG.UniqueChipId", @"MG.ProductType", @"MG.HWModelStr",
+        @"MG.WifiAddressData", @"MG.BluetoothAddressData", @"sysctl.hw.machine", @"sysctl.hw.model",
+        @"CoreTelephony.PhoneNumber", @"API.IDFA", @"API.IDFV"
+    ]];
+    if (fieldTestText.length > 4096) return @{ @"ok": @NO, @"error": @"Hook 字段自检报告超出长度限制。" };
+    if (fieldTestText.length > 0) {
+        NSArray<NSString *> *tokens = [fieldTestText componentsSeparatedByString:@","];
+        if (tokens.count > 32) return @{ @"ok": @NO, @"error": @"Hook 字段自检项过多。" };
+        for (NSString *token in tokens) {
+            NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
+            if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
+                ![@[@"pass", @"fail", @"unavailable"] containsObject:parts[1]] || fieldTests[parts[0]])
+                return @{ @"ok": @NO, @"error": @"Hook 字段自检项无效。" };
+            fieldTests[parts[0]] = parts[1];
+        }
+    }
     NSScanner *pidScanner = [NSScanner scannerWithString:HookReportValue(components, @"pid") ?: @""];
     int pid = 0;
     if (![pidScanner scanInt:&pid] || !pidScanner.isAtEnd || pid <= 1)
@@ -412,6 +433,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"mgCopyAnswerInstalled": values[@"mg"],
         @"mgCopyMultipleAnswersInstalled": values[@"multiple"],
         @"sysctlByNameInstalled": values[@"sysctlByName"],
+        @"fieldTests": fieldTests,
         @"processID": @(pid),
         @"timestamp": [NSDate dateWithTimeIntervalSince1970:timestamp]
     };
@@ -499,7 +521,7 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.14-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.15-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -534,7 +556,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.14-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.15-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }

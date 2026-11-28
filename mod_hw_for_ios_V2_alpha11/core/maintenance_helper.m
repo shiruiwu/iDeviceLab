@@ -799,6 +799,16 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
         mgMultiple ? @"已安装" : @"未安装",
         sysctlByName ? @"已安装" : @"未安装",
         phase, pid ?: @"未知", timeText];
+    NSDictionary *fieldTests = [status[@"fieldTests"] isKindOfClass:NSDictionary.class] ? status[@"fieldTests"] : @{};
+    NSMutableArray<NSString *> *testLines = [NSMutableArray array];
+    for (NSString *key in [[fieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *result = fieldTests[key];
+        NSString *resultText = [result isEqualToString:@"pass"] ? @"通过（接口返回值匹配配置）" :
+                               ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" : @"无法测试（接口不可用）");
+        [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
+    }
+    output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",
+              testLines.count ? [testLines componentsJoinedByString:@"\n"] : @"没有可自检的已配置字段；请重新启动目标 App 生成记录。"];
     return @{@"ok": @YES, @"action": @"hook-status", @"output": output};
 }
 
