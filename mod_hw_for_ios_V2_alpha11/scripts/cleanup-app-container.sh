@@ -125,6 +125,31 @@ CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.
 REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" || fail '清理结果目录检查失败；已触发自动回滚。'
 [ -z "$REMAINING" ] || fail '清理后仍有未删除项目；已触发自动回滚。'
 
+# Register only this selected app in the existing Substrate bundle allowlist.
+# This makes the cleanup Hook load in this app without switching the tweak to global injection.
+TWEAK_FILTER="$JBROOT/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
+[ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] || fail '找不到安全的 Hook 注入白名单；未执行清理。'
+[ "$(/usr/bin/stat -f '%u' "$TWEAK_FILTER" 2>/dev/null || echo invalid)" = 0 ] || fail 'Hook 注入白名单不是 root 所有；未执行清理。'
+FILTER_BACKUP="$SNAPSHOT/mod_hw_for_ios.plist"
+cp -p "$TWEAK_FILTER" "$FILTER_BACKUP" || fail '无法备份 Hook 注入白名单；未执行清理。'
+/usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || fail 'Hook 注入白名单格式无效；未执行清理。'
+FILTER_INDEX=0
+FILTER_FOUND=0
+while [ "$FILTER_INDEX" -lt 512 ]; do
+  FILTER_VALUE="$(/usr/bin/plutil -extract "Filter.Bundles.$FILTER_INDEX" raw -o - "$TWEAK_FILTER" 2>/dev/null || true)"
+  [ -n "$FILTER_VALUE" ] || break
+  if [ "$FILTER_VALUE" = "$BUNDLE_ID" ]; then FILTER_FOUND=1; break; fi
+  FILTER_INDEX=$((FILTER_INDEX + 1))
+done
+if [ "$FILTER_FOUND" -eq 0 ]; then
+  [ "$FILTER_INDEX" -lt 512 ] || fail 'Hook 注入白名单条目过多；未执行清理。'
+  /usr/bin/plutil -insert "Filter.Bundles.$FILTER_INDEX" -string "$BUNDLE_ID" "$TWEAK_FILTER" || fail '无法注册目标 App 的 Hook 注入范围；未执行清理。'
+  /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || {
+    cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"
+    fail '目标 App Hook 注入白名单校验失败；已恢复原配置。'
+  }
+fi
+
 # Queue Keychain cleanup for execution inside the target app process. This is
 # deliberately limited to the app's private application-identifier access group;
 # shared groups and iCloud-synchronizable items are excluded.
