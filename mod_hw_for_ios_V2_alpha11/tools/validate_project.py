@@ -160,9 +160,11 @@ check("HookerForMGCopyMultipleAnswers();" in gestalt_source and
       "CFArrayGetValueAtIndex" in gestalt_source,
       "MobileGestalt multiple-answer requests apply the same configured overrides as MGCopyAnswer")
 check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist" in gestalt_source and
+      '"/hook-report?' in gestalt_source and "gModHWMGCopyMultipleAnswersInstalled" in gestalt_source and
       "gModHWMGCopyAnswerInstalled" in gestalt_source and "gModHWConfigLoaded" in gestalt_source and
-      "HookRuntimeStatus" in helper_text and ".modhw-hook-status.plist" in helper_text,
-      "Hook startup writes per-app runtime evidence and Root Helper can read it without exposing profile values")
+      "StoreHookRuntimeReport" in (ROOT / "core/main.m").read_text() and
+      "com.modhw.ios.hook-status" in helper_text and "HookRuntimeStatus" in helper_text,
+      "Hook startup reports runtime state to Core so Root Helper can read it without App-container access")
 for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup-config.sh", "cleanup-app-container.sh",
                     "diagnose-config.sh", "diagnose-keychain-access.sh", "maintenance-dispatch.sh",
                     "restore-app-container.sh", "restore-config.sh", "selftest-device.sh", "verify-app-container-backup.sh"):
@@ -318,7 +320,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.11~alpha11\'' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.12~alpha11\'' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -374,7 +376,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.11-alpha11"' in core and 'version 0.3.11-alpha11 pid=' in core,
+    check('@"version": @"0.3.12-alpha11"' in core and 'version 0.3.12-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -428,7 +430,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.8~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.9~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

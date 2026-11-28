@@ -690,23 +690,40 @@ static NSString *FindUniqueAppContainer(NSString *bundleID, NSString **diagnosti
 
 static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
-    NSString *containerDiagnostic = nil;
-    NSString *container = FindUniqueAppContainer(bundleID, &containerDiagnostic);
-    if (!container) return Failure(containerDiagnostic ?: @"无法唯一定位目标 App 数据容器。");
-    NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
-    NSString *statusPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
-    struct stat cacheStat, statusStat;
     struct passwd *mobile = getpwnam("mobile");
-    if (!mobile || lstat(cache.fileSystemRepresentation, &cacheStat) != 0 ||
-        !S_ISDIR(cacheStat.st_mode) || lstat(statusPath.fileSystemRepresentation, &statusStat) != 0 ||
-        !S_ISREG(statusStat.st_mode) || statusStat.st_uid != mobile->pw_uid ||
-        (statusStat.st_mode & 0777) != 0600) {
-        return Failure(@"尚未读取到目标 App 的 Hook 启动记录。请在完成 Respring 后强制退出并重新打开目标 App，再检查；若仍无记录，说明该进程尚未写出 Hook 初始化状态。");
+    if (!mobile) return Failure(@"无法定位 mobile 用户。");
+    NSString *directory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
+    NSString *statusPath = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"];
+    struct stat directoryStat, statusStat;
+    NSDictionary *status = nil;
+    if (lstat(directory.fileSystemRepresentation, &directoryStat) == 0 &&
+        S_ISDIR(directoryStat.st_mode) && directoryStat.st_uid == mobile->pw_uid &&
+        (directoryStat.st_mode & 0777) == 0700 &&
+        lstat(statusPath.fileSystemRepresentation, &statusStat) == 0 &&
+        S_ISREG(statusStat.st_mode) && statusStat.st_uid == mobile->pw_uid &&
+        (statusStat.st_mode & 0777) == 0600) {
+        status = [NSDictionary dictionaryWithContentsOfFile:statusPath];
     }
-    NSDictionary *status = [NSDictionary dictionaryWithContentsOfFile:statusPath];
+    // Preserve compatibility with earlier Hook builds if the shared Core report
+    // is not present. Newer iOS releases restrict this container enumeration.
+    if (![status isKindOfClass:NSDictionary.class]) {
+        NSString *containerDiagnostic = nil;
+        NSString *container = FindUniqueAppContainer(bundleID, &containerDiagnostic);
+        if (container) {
+            NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
+            NSString *legacyPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
+            struct stat cacheStat, legacyStat;
+            if (lstat(cache.fileSystemRepresentation, &cacheStat) == 0 && S_ISDIR(cacheStat.st_mode) &&
+                lstat(legacyPath.fileSystemRepresentation, &legacyStat) == 0 && S_ISREG(legacyStat.st_mode) &&
+                legacyStat.st_uid == mobile->pw_uid && (legacyStat.st_mode & 0777) == 0600)
+                status = [NSDictionary dictionaryWithContentsOfFile:legacyPath];
+        } else if (containerDiagnostic) {
+            return Failure([NSString stringWithFormat:@"尚未收到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”。设备限制读取 App 沙盒（%@）；请确认 Core 服务正在运行并重新打开目标 App。", containerDiagnostic]);
+        }
+    }
     if (![status isKindOfClass:NSDictionary.class] ||
         ![status[@"bundleIdentifier"] isEqualToString:bundleID]) {
-        return Failure(@"Hook 运行状态文件格式无效或 Bundle ID 不匹配。");
+        return Failure(@"尚未读取到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”；没有运行记录通常表示 Hook 尚未注入，或 Core 未收到状态回报。");
     }
     BOOL configLoaded = [status[@"configLoaded"] respondsToSelector:@selector(boolValue)] &&
                         [status[@"configLoaded"] boolValue];

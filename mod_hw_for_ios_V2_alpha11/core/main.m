@@ -350,6 +350,76 @@ static NSDictionary *ForwardMaintenanceRequest(NSDictionary *request) {
     return object;
 }
 
+static NSString *HookReportValue(NSURLComponents *components, NSString *name) {
+    for (NSURLQueryItem *item in components.queryItems)
+        if ([item.name isEqualToString:name]) return item.value;
+    return nil;
+}
+
+static NSDictionary *StoreHookRuntimeReport(NSString *target) {
+    NSURLComponents *components = [NSURLComponents componentsWithString:[@"http://127.0.0.1" stringByAppendingString:target]];
+    NSString *bundleID = HookReportValue(components, @"bundleID");
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
+    if (![bundleID isKindOfClass:NSString.class] || bundleID.length == 0 || bundleID.length > 255 ||
+        [bundleID hasPrefix:@"."] || [bundleID hasSuffix:@"."] || [bundleID containsString:@".."] ||
+        [bundleID rangeOfCharacterFromSet:invalid].location != NSNotFound)
+        return @{ @"ok": @NO, @"error": @"Bundle ID 格式无效。" };
+
+    NSString *phase = HookReportValue(components, @"phase");
+    NSString *source = HookReportValue(components, @"source");
+    NSArray *validPhases = @[@"hooks-initialized", @"no-valid-profile"];
+    NSArray *validSources = @[@"per-app", @"global", @"legacy", @"none"];
+    if (![validPhases containsObject:phase] || ![validSources containsObject:source])
+        return @{ @"ok": @NO, @"error": @"Hook 状态字段无效。" };
+
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"loaded", @"mg", @"multiple", @"sysctlByName"]) {
+        NSString *value = HookReportValue(components, key);
+        if (![value isEqualToString:@"0"] && ![value isEqualToString:@"1"])
+            return @{ @"ok": @NO, @"error": @"Hook 布尔状态无效。" };
+        values[key] = @([value boolValue]);
+    }
+    NSScanner *pidScanner = [NSScanner scannerWithString:HookReportValue(components, @"pid") ?: @""];
+    int pid = 0;
+    if (![pidScanner scanInt:&pid] || !pidScanner.isAtEnd || pid <= 1)
+        return @{ @"ok": @NO, @"error": @"Hook 进程标识无效。" };
+    NSScanner *timeScanner = [NSScanner scannerWithString:HookReportValue(components, @"timestamp") ?: @""];
+    double timestamp = 0;
+    if (![timeScanner scanDouble:&timestamp] || !timeScanner.isAtEnd || timestamp <= 0)
+        return @{ @"ok": @NO, @"error": @"Hook 状态时间无效。" };
+
+    struct passwd *mobile = getpwnam("mobile");
+    if (!mobile) return @{ @"ok": @NO, @"error": @"无法定位 mobile 用户。" };
+    NSString *directory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
+    NSError *directoryError = nil;
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES
+                                             attributes:@{NSFilePosixPermissions: @0700} error:&directoryError];
+    struct stat directoryStat;
+    if (lstat(directory.fileSystemRepresentation, &directoryStat) != 0 || !S_ISDIR(directoryStat.st_mode) ||
+        directoryStat.st_uid != mobile->pw_uid || chmod(directory.fileSystemRepresentation, 0700) != 0)
+        return @{ @"ok": @NO, @"error": @"Hook 状态目录权限检查失败。" };
+    NSString *path = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"];
+    struct stat existing;
+    if (lstat(path.fileSystemRepresentation, &existing) == 0 &&
+        (!S_ISREG(existing.st_mode) || existing.st_uid != mobile->pw_uid))
+        return @{ @"ok": @NO, @"error": @"现有 Hook 状态文件类型或所有者不安全。" };
+
+    NSDictionary *status = @{
+        @"bundleIdentifier": bundleID,
+        @"configSource": source,
+        @"configLoaded": values[@"loaded"],
+        @"phase": phase,
+        @"mgCopyAnswerInstalled": values[@"mg"],
+        @"mgCopyMultipleAnswersInstalled": values[@"multiple"],
+        @"sysctlByNameInstalled": values[@"sysctlByName"],
+        @"processID": @(pid),
+        @"timestamp": [NSDate dateWithTimeIntervalSince1970:timestamp]
+    };
+    if (![status writeToFile:path atomically:YES] || chmod(path.fileSystemRepresentation, 0600) != 0)
+        return @{ @"ok": @NO, @"error": @"Hook 状态写入失败。" };
+    return @{ @"ok": @YES, @"action": @"hook-report", @"bundleIdentifier": bundleID };
+}
+
 static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString *bridgeToken) {
     NSString *path = [[target componentsSeparatedByString:@"?"] firstObject] ?: @"/";
     if ([path isEqualToString:@"/maintenance"] && [method isEqualToString:@"GET"]) {
@@ -375,11 +445,13 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
         }
         return ForwardMaintenanceRequest(request);
     }
+    if ([path isEqualToString:@"/hook-report"] && [method isEqualToString:@"GET"])
+        return StoreHookRuntimeReport(target);
     if (![method isEqualToString:@"GET"]) {
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.11-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.12-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -414,7 +486,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.11-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.12-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }
@@ -464,6 +536,7 @@ int main(void) {
                                      [path isEqualToString:@"/tools"] ||
                                      [path isEqualToString:@"/profiles"] ||
                                      [path isEqualToString:@"/backups"];
+                        known = known || [path isEqualToString:@"/hook-report"];
                         NSString *bridgeToken = HTTPHeaderValue(lines, @"X-iDeviceLab-Manager-Token");
                         NSDictionary *result = ProcessRequest(method, target, bridgeToken);
                         int status = ![method isEqualToString:@"GET"] ? 405 : (known ? 200 : 404);

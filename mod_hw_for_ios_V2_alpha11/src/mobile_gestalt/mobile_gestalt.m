@@ -52,6 +52,7 @@ static void *MGSymbolCallable(void *pointer) {
 #include <sys/param.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <net/if_dl.h>
@@ -367,6 +368,42 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
     NSString *statusPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
     if (![status writeToFile:statusPath atomically:YES] || chmod(statusPath.fileSystemRepresentation, 0600) != 0) {
       NSLog(@"[mod_hw] Cannot persist Hook runtime status for %@.", bundleID);
+    }
+    // App sandbox containers are not readable by the Root Helper on current iOS.
+    // Send only diagnostic flags to the loopback Core, which stores them in a
+    // mobile-owned shared directory that the helper can safely read.
+    if (bundleID.length > 0 && [bundleID rangeOfCharacterFromSet:
+        [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet]].location == NSNotFound) {
+      int fd = socket(AF_INET, SOCK_STREAM, 0);
+      if (fd >= 0) {
+        struct timeval timeout = {.tv_sec = 0, .tv_usec = 250000};
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        struct sockaddr_in address = {0};
+        address.sin_len = sizeof(address);
+        address.sin_family = AF_INET;
+        address.sin_port = htons(18081);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+          NSString *target = [NSString stringWithFormat:
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f",
+              bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
+              gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
+              gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
+              getpid(), [NSDate date].timeIntervalSince1970];
+          NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
+          const char *bytes = request.UTF8String;
+          size_t remaining = strlen(bytes);
+          while (remaining > 0) {
+            ssize_t sent = send(fd, bytes, remaining, 0);
+            if (sent < 0 && errno == EINTR) continue;
+            if (sent <= 0) break;
+            bytes += sent;
+            remaining -= (size_t)sent;
+          }
+        }
+        close(fd);
+      }
     }
   }
 }
