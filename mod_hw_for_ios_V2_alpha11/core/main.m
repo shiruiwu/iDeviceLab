@@ -17,6 +17,13 @@
 // Alpha11 companion Core: read-only local diagnostics, bound to loopback.
 static const int kPort = 18081;
 
+static NSString *JailbreakRootPath(void) {
+    char resolved[PATH_MAX] = {0};
+    if (realpath("/var/jb", resolved) && resolved[0] == '/' && strcmp(resolved, "/") != 0)
+        return [NSString stringWithUTF8String:resolved];
+    return nil;
+}
+
 // Do not follow symlinks when enumerating privileged backup storage.
 // Require exact ownership and mode, not merely a subset of permission bits.
 static BOOL HasSecureBackupMetadata(NSString *path, BOOL directory, gid_t mobileGID) {
@@ -103,8 +110,9 @@ static NSArray *InstalledMaintenanceTools(void) {
         @"mod-hw-acceptance-iphone12"
     ];
     NSMutableArray *tools = [NSMutableArray arrayWithCapacity:names.count];
+    NSString *root = JailbreakRootPath();
     for (NSString *name in names) {
-        NSString *path = [@"/var/jb/usr/bin" stringByAppendingPathComponent:name];
+        NSString *path = root ? [[root stringByAppendingPathComponent:@"usr/bin"] stringByAppendingPathComponent:name] : @"";
         BOOL installed = access(path.fileSystemRepresentation, X_OK) == 0;
         [tools addObject:@{@"name": name, @"path": path, @"installed": @(installed)}];
     }

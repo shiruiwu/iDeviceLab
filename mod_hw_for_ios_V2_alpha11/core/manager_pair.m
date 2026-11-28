@@ -33,8 +33,12 @@ static int QueryCSOps(pid_t pid, unsigned int operation, void *buffer, size_t le
     return function ? function(pid, operation, buffer, length) : -1;
 }
 
-static const char *kPinDirectory = "/var/jb/var/root/Library/Preferences";
-static const char *kPinPath = "/var/jb/var/root/Library/Preferences/com.idevelab.manager-cdhash";
+static NSString *JailbreakRootPath(void) {
+    char resolved[PATH_MAX] = {0};
+    if (realpath("/var/jb", resolved) && resolved[0] == '/' && strcmp(resolved, "/") != 0)
+        return [NSString stringWithUTF8String:resolved];
+    return nil;
+}
 
 static BOOL ProcessExecutablePath(pid_t pid, char output[4096]) {
     int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
@@ -120,20 +124,27 @@ int main(int argc, char **argv) {
             return 7;
         }
 
+        NSString *bootstrapRoot = JailbreakRootPath();
+        if (!bootstrapRoot) {
+            fprintf(stderr, "无法自动识别 Rootless Bootstrap 路径。\\n");
+            return 8;
+        }
+        NSString *pinDirectory = [bootstrapRoot stringByAppendingPathComponent:@"var/root/Library/Preferences"];
+        NSString *pinPath = [pinDirectory stringByAppendingPathComponent:@"com.idevelab.manager-cdhash"];
         NSError *directoryError = nil;
-        [[NSFileManager defaultManager] createDirectoryAtPath:[NSString stringWithUTF8String:kPinDirectory]
+        [[NSFileManager defaultManager] createDirectoryAtPath:pinDirectory
                                    withIntermediateDirectories:YES
                                                     attributes:@{NSFilePosixPermissions: @0700}
                                                          error:&directoryError];
         struct stat directoryStat;
-        if (lstat(kPinDirectory, &directoryStat) != 0 || !S_ISDIR(directoryStat.st_mode) ||
-            directoryStat.st_uid != 0 || chmod(kPinDirectory, 0700) != 0) {
-            fprintf(stderr, "配对目录不安全或不可写。\n");
+        if (lstat(pinDirectory.fileSystemRepresentation, &directoryStat) != 0 || !S_ISDIR(directoryStat.st_mode) ||
+            directoryStat.st_uid != 0 || chmod(pinDirectory.fileSystemRepresentation, 0700) != 0) {
+            fprintf(stderr, "配对目录不安全或不可写。\\n");
             return 8;
         }
 
-        char temporary[512];
-        snprintf(temporary, sizeof(temporary), "%s.tmp.%d", kPinPath, getpid());
+        char temporary[PATH_MAX];
+        snprintf(temporary, sizeof(temporary), "%s.tmp.%d", pinPath.fileSystemRepresentation, getpid());
         int fd = open(temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
         if (fd < 0) {
             fprintf(stderr, "无法创建配对记录：%s\n", strerror(errno));
@@ -144,7 +155,7 @@ int main(int argc, char **argv) {
         BOOL saved = written == (ssize_t)length && fsync(fd) == 0 &&
                      fchown(fd, 0, 0) == 0 && fchmod(fd, 0600) == 0;
         close(fd);
-        if (!saved || rename(temporary, kPinPath) != 0) {
+        if (!saved || rename(temporary, pinPath.fileSystemRepresentation) != 0) {
             unlink(temporary);
             fprintf(stderr, "写入配对记录失败。\n");
             return 10;
