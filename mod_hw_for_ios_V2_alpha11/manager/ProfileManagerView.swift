@@ -483,6 +483,8 @@ struct ProfileManagerView: View {
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             TextField("供应商标识符 IDFV（UUID）", text: optionalBinding(\.idfv, profile: profile))
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
+            TextField("本机号码（可选）", text: optionalBinding(\.phoneNumber, profile: profile))
+                .keyboardType(.phonePad).textContentType(.telephoneNumber)
             Toggle("UDID 返回 NSData", isOn: boolBinding(\.uniqueDeviceIDData, profile: profile))
             Toggle("Wi-Fi MAC 返回 NSData", isOn: boolBinding(\.wifiAddressData, profile: profile))
             Toggle("蓝牙 MAC 地址返回 NSData", isOn: boolBinding(\.bluetoothAddressData, profile: profile))

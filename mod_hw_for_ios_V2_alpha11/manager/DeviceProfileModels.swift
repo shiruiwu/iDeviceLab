@@ -43,6 +43,7 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
     var hwModelStr: String? = "D53gAP"
     var idfa: String? = nil
     var idfv: String? = nil
+    var phoneNumber: String? = nil
     var uniqueDeviceIDData: Bool? = nil
     var wifiAddressData: Bool? = nil
     var bluetoothAddressData: Bool? = nil
@@ -62,7 +63,8 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
             ("ProductType", productType),
             ("HWModelStr", hwModelStr),
             ("IDFA", idfa),
-            ("IDFV", idfv)
+            ("IDFV", idfv),
+            ("PhoneNumber", phoneNumber)
         ]
         for (key, value) in fields {
             if let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

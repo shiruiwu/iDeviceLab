@@ -125,6 +125,8 @@ static BOOL ValidBundleID(NSString *value) {
     return [value containsString:@"."];
 }
 
+static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage);
+
 static BOOL ValidArchiveName(NSString *value) {
     if (![value isKindOfClass:NSString.class] || value.length < 8 || value.length > 160 ||
         ![value hasSuffix:@".tar.gz"] || [value hasPrefix:@"."] ||
@@ -202,6 +204,46 @@ static BOOL ProcessExecutablePath(pid_t pid, char output[4096]) {
     }
     free(buffer);
     return success;
+}
+
+static NSString *ApplicationBundleIdentifierForPID(pid_t pid) {
+    char executable[4096] = {0};
+    if (!ProcessExecutablePath(pid, executable)) return nil;
+    NSString *executablePath = [NSString stringWithUTF8String:executable];
+    NSRange marker = [executablePath rangeOfString:@".app/" options:NSBackwardsSearch];
+    if (marker.location == NSNotFound) return nil;
+    NSString *appPath = [executablePath substringToIndex:marker.location + 4];
+    if (![appPath hasPrefix:@"/var/containers/Bundle/Application/"] ||
+        ![appPath.lastPathComponent hasSuffix:@".app"]) return nil;
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
+    NSString *bundleID = info[@"CFBundleIdentifier"];
+    return ValidBundleID(bundleID) ? bundleID : nil;
+}
+
+static NSDictionary *HookProfileForBundleIdentifier(NSString *bundleID, NSString **source) {
+    if (!ValidBundleID(bundleID)) return nil;
+    struct passwd *mobile = getpwnam("mobile");
+    if (!mobile) return nil;
+    NSString *preferences = @"/var/mobile/Library/Preferences";
+    NSString *profileRoot = [preferences stringByAppendingPathComponent:@"com.modhw.ios.profiles"];
+    NSArray<NSDictionary *> *candidates = @[
+        @{ @"path": [[profileRoot stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"], @"source": @"per-app", @"owner": @0 },
+        @{ @"path": [preferences stringByAppendingPathComponent:@"com.modhw.ios.devices.plist"], @"source": @"global", @"owner": @0 },
+        @{ @"path": @"/tmp/devices.plist", @"source": @"legacy", @"owner": @(mobile->pw_uid) }
+    ];
+    for (NSDictionary *candidate in candidates) {
+        NSString *path = candidate[@"path"];
+        struct stat metadata;
+        if (lstat(path.fileSystemRepresentation, &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+            metadata.st_uid != [candidate[@"owner"] unsignedIntValue] ||
+            metadata.st_gid != mobile->pw_gid || (metadata.st_mode & 0777) != 0640) continue;
+        NSDictionary *profile = [NSDictionary dictionaryWithContentsOfFile:path];
+        NSString *validationError = nil;
+        if (!ValidateHookProfile(profile, &validationError)) continue;
+        if (source) *source = candidate[@"source"];
+        return profile;
+    }
+    return nil;
 }
 
 static BOOL PairManagerProcess(pid_t pid, NSString **message) {
@@ -464,14 +506,14 @@ static BOOL ValidMACAddress(NSString *value) {
 }
 
 static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) {
-    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 15) {
-        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 15 个字段。";
+    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 16) {
+        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 16 个字段。";
         return NO;
     }
     NSSet *stringKeys = [NSSet setWithArray:@[
         @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
         @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
-        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV"
+        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber"
     ]];
     NSSet *booleanKeys = [NSSet setWithArray:@[
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData"
@@ -510,6 +552,12 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
                 valid = MatchesCharacterSet(text, 1, 32, @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
             } else if ([rawKey isEqualToString:@"IDFA"] || [rawKey isEqualToString:@"IDFV"]) {
                 valid = [[NSUUID alloc] initWithUUIDString:text] != nil;
+            } else if ([rawKey isEqualToString:@"PhoneNumber"]) {
+                NSString *digits = [[text componentsSeparatedByCharactersInSet:
+                    [[NSCharacterSet decimalDigitCharacterSet] invertedSet]] componentsJoinedByString:@""];
+                NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"+()- ."];
+                valid = digits.length >= 3 && digits.length <= 20 &&
+                    [text rangeOfCharacterFromSet:[allowed invertedSet]].location == NSNotFound;
             }
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 格式无效。", rawKey];
@@ -1014,8 +1062,8 @@ static void HandleClient(int fd) {
     struct timeval timeout = {.tv_sec = 5, .tv_usec = 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     pid_t peer = 0;
-    if (!PeerIsTrustedCore(fd, &peer)) {
-        SendJSON(fd, Failure(@"仅允许已安装的 iDeviceLab Core 服务连接。"));
+    if (!PeerIsMobile(fd, &peer)) {
+        SendJSON(fd, Failure(@"仅允许本机 mobile 进程连接。"));
         return;
     }
     NSDictionary *request = nil;
@@ -1024,6 +1072,27 @@ static void HandleClient(int fd) {
         return;
     }
     NSString *action = request[@"action"];
+    if ([action isEqualToString:@"hook-profile"]) {
+        NSString *bundleID = request[@"bundleID"];
+        NSString *actualBundleID = ApplicationBundleIdentifierForPID(peer);
+        if (!actualBundleID || ![actualBundleID isEqualToString:bundleID]) {
+            SendJSON(fd, Failure(@"调用进程与请求 Bundle ID 不匹配，拒绝读取 Hook 配置。"));
+            return;
+        }
+        NSString *source = nil;
+        NSDictionary *profile = HookProfileForBundleIdentifier(actualBundleID, &source);
+        if (!profile) {
+            SendJSON(fd, Failure(@"该 App 没有可用的分 App 或全局 Hook 配置。"));
+            return;
+        }
+        SendJSON(fd, @{ @"ok": @YES, @"action": @"hook-profile", @"bundleIdentifier": actualBundleID,
+                        @"source": source ?: @"unknown", @"profile": profile });
+        return;
+    }
+    if (!PeerIsTrustedCore(fd, &peer)) {
+        SendJSON(fd, Failure(@"仅允许已安装的 iDeviceLab Core 服务执行维护请求。"));
+        return;
+    }
     NSNumber *managerPIDValue = request[@"managerPID"];
     if (![managerPIDValue isKindOfClass:NSNumber.class] ||
         managerPIDValue.longLongValue <= 1 || managerPIDValue.longLongValue > INT_MAX) {

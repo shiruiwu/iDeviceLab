@@ -1,6 +1,6 @@
 Package: com.idevelab.core.alpha11
 Name: iDeviceLab Alpha11 Authenticated Core
-Version: 0.3.13~alpha11
+Version: 0.3.14~alpha11
 Architecture: iphoneos-arm64
 Description: Rootless diagnostics Core with sandboxed Manager App Group authentication and Root Helper bridge.
 Maintainer: iDeviceLab

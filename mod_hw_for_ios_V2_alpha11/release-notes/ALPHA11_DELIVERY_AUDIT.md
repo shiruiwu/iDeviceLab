@@ -31,7 +31,7 @@ The original hook implementation was reviewed for call-site coverage and hard-co
 
 - `HookerForMGCopyMultipleAnswers()` exists, but the constructor currently calls only `HookerForMGCopyAnswer()`; the multi-answer path is not activated by the current initializer.
 - `hook_sysctl()` is defined, but the constructor calls only `hook_sysctlbyname()`. The current `replace_sysctl` body delegates to the original function and logs selected queries; it does not replace those values.
-- Three CoreTelephony hooks return fixed SIM/phone-state values in source (`_CTSettingCopyMyPhoneNumber`, `_CTSIMSupportGetSIMStatus`, and `_CTSIMSupportGetSIMTrayStatus`) instead of reading a validated configuration. These hard-coded responses can produce inconsistent device state and must not be treated as configurable or verified behavior.
+- The `_CTSettingCopyMyPhoneNumber` hook now reads the optional validated `PhoneNumber` profile field and falls back to the original system implementation when it is unset. `_CTSIMSupportGetSIMStatus` and `_CTSIMSupportGetSIMTrayStatus` still return fixed SIM-state values; those states are not profile-configurable or independently verified.
 - Hex decoding helpers contain comments acknowledging missing input validation. Malformed configuration strings may cause invalid reads or inconsistent data; validate configuration before the tweak consumes it.
 - The CI Theos build completes with compiler warnings, including deprecated property-list APIs and unused hook/helper functions. Warnings are recorded; they are not proof of runtime correctness.
 
