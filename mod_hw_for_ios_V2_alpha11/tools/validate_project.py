@@ -498,6 +498,13 @@ if hook_filter.is_file():
     check("com.apple.UIKit" in filter_bundles and "com.apple.AuthKit" in filter_bundles,
           "Substrate injection filter retains the original system targets")
 
+if core_source.is_file():
+    core_text = core_source.read_text()
+    clean_branch = core_text.split('} else if ([action isEqualToString:@"clean"]) {', 1)[1].split('} else if', 1)[0]
+    check("AddBundleToSubstrateFilter" not in clean_branch and
+          'path = JailbreakPath(@"usr/bin/mod-hw-app-clean")' in clean_branch,
+          "Clean dispatch does not modify the Hook filter before the cleanup script has verified a backup")
+
 if app_cleanup.is_file():
     src = app_cleanup.read_text()
     hook_source = (ROOT / "src/captain_hook/hook.mm").read_text()
@@ -524,6 +531,10 @@ if app_cleanup.is_file():
           "App cleanup queues private Keychain cleanup and leaves App Groups untouched")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
+    check(src.index("fail()") < src.index("JBROOT=") and
+          'FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$.hook-filter.plist"' in src and
+          'cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"' in src,
+          "App cleanup defines failure handling before path checks and keeps a uniquely named Hook-filter rollback copy")
 if app_restore.is_file():
     src = app_restore.read_text()
     check('chown root:mobile "$BACKUP_ROOT"' in src and 'chmod 0750 "$BACKUP_ROOT"' in src,

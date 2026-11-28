@@ -904,9 +904,8 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     } else if ([action isEqualToString:@"clean"]) {
         if (!ValidBundleID(bundleID) || !confirm)
             return Failure(@"清理必须提供有效 Bundle ID 和明确确认。");
-        NSString *filterError = nil;
-        if (!AddBundleToSubstrateFilter(bundleID, &filterError))
-            return Failure(filterError ?: @"无法将目标 App 加入 Hook 注入名单，未执行清理。");
+        // The cleanup script registers the target only after its verified snapshot
+        // exists, so a failed backup cannot leave a persistent Hook-filter change.
         path = JailbreakPath(@"usr/bin/mod-hw-app-clean");
         [arguments addObjectsFromArray:@[bundleID, @"--confirm"]];
     } else if ([action isEqualToString:@"config-backup"]) {
