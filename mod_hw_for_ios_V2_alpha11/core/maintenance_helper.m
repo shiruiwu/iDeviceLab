@@ -570,9 +570,11 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
                 return NO;
             }
             double number = [value doubleValue];
-            BOOL valid = (double)(NSInteger)number == number;
-            if ([rawKey isEqualToString:@"BatteryPercent"]) valid = valid && number >= 1 && number <= 100;
-            else valid = valid && number >= 2 && number <= 16 && ((NSInteger)number % 2) == 0;
+            BOOL valid = NO;
+            if ([rawKey isEqualToString:@"BatteryPercent"])
+                valid = number >= 1 && number <= 100 && number == (NSInteger)number;
+            else
+                valid = number >= 2 && number <= 16 && number == (NSInteger)number && ((NSInteger)number % 2) == 0;
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 数值超出允许范围。", rawKey];
                 return NO;
