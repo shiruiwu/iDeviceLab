@@ -4,6 +4,9 @@ import UIKit
 
 struct ProfileManagerView: View {
     var availableApps: [ProfileAppOption] = []
+    var appListStatus: String = "尚未读取应用清单"
+    var isLoadingApps = false
+    var onRefreshApps: (() -> Void)? = nil
     var onOperation: ((String, Bool, String) -> Void)? = nil
     @EnvironmentObject private var store: ProfileStore
     @State private var showingImporter = false
@@ -93,29 +96,44 @@ struct ProfileManagerView: View {
 
                 managementCard {
                     Label("添加应用", systemImage: "app.badge.plus").font(.headline)
-                    if !availableApps.isEmpty {
+                    if availableApps.isEmpty {
+                        HStack(spacing: 10) {
+                            if isLoadingApps { ProgressView() }
+                            Text(isLoadingApps ? "正在读取本机应用…" : "暂时没有可选应用")
+                                .font(.subheadline.weight(.medium))
+                        }
+                        Text(appListStatus).font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            onRefreshApps?()
+                        } label: {
+                            Label(isLoadingApps ? "正在连接 Core…" : "重新读取应用列表", systemImage: "arrow.clockwise")
+                                .frame(maxWidth: .infinity).padding(.vertical, 10)
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(isLoadingApps)
+                    } else {
                         Picker("从 Core 应用清单选择", selection: $newAppBundleID) {
-                            Text("手动填写").tag("")
+                            Text("请选择应用").tag("")
                             ForEach(availableApps) { app in Text(app.name).tag(app.bundleIdentifier) }
                         }
                         .pickerStyle(.menu)
                         .onChange(of: newAppBundleID) { value in
                             if let app = availableApps.first(where: { $0.bundleIdentifier == value }) { newAppName = app.name }
                         }
+                        if let selectedApp = availableApps.first(where: { $0.bundleIdentifier == newAppBundleID }) {
+                            Label(selectedApp.bundleIdentifier, systemImage: "app")
+                                .font(.caption).foregroundStyle(.secondary)
+                            Button {
+                                store.addManagedApp(name: selectedApp.name, bundleIdentifier: selectedApp.bundleIdentifier)
+                                newAppName = ""
+                                newAppBundleID = ""
+                            } label: {
+                                Label("添加并绑定当前配置", systemImage: "link")
+                                    .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
-                    TextField("应用名称", text: $newAppName).textFieldStyle(.roundedBorder)
-                    TextField("Bundle ID（应用标识符）", text: $newAppBundleID)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled().textFieldStyle(.roundedBorder)
-                    Button {
-                        store.addManagedApp(name: newAppName, bundleIdentifier: newAppBundleID)
-                        newAppName = ""
-                        newAppBundleID = ""
-                    } label: {
-                        Label("添加并绑定当前配置", systemImage: "link")
-                            .frame(maxWidth: .infinity).padding(.vertical, 11)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(newAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || newAppBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
                 VStack(alignment: .leading, spacing: 10) {

@@ -137,6 +137,9 @@ struct ContentView: View {
     var body: some View {
         ProfileManagerView(
             availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
+            appListStatus: appInventoryStatus,
+            isLoadingApps: appsLoading,
+            onRefreshApps: { checkCore() },
             onOperation: { action, success, detail in
                 recordOperation(action, target: "改机管理", success: success, detail: detail)
             }
@@ -146,9 +149,6 @@ struct ContentView: View {
         .task {
             checkCore()
             checkMaintenanceHelper()
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
-            guard coreStatus.contains("已连接") else { return }
-            fetchInstalledApps()
         }
     }
 
@@ -1251,6 +1251,7 @@ struct ContentView: View {
                     return
                 }
                 coreStatus = "已连接：\(service) · v\(version)"
+                fetchInstalledApps()
             } catch {
                 coreStatus = "未连接：\(error.localizedDescription)"
             }
