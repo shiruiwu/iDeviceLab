@@ -537,7 +537,7 @@ if app_cleanup.is_file():
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
     check(src.index("fail()") < src.index("JBROOT=") and
-          'FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$.hook-filter.plist"' in src and
+          'FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$.hook-filter.plist"' in src and
           'cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"' in src,
           "App cleanup defines failure handling before path checks and keeps a uniquely named Hook-filter rollback copy")
 if app_restore.is_file():
