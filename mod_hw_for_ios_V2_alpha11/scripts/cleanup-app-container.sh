@@ -137,7 +137,7 @@ REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_co
 TWEAK_FILTER="$JBROOT/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
 [ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] || fail '找不到安全的 Hook 注入白名单；未执行清理。'
 [ "$(/usr/bin/stat -f '%u' "$TWEAK_FILTER" 2>/dev/null || echo invalid)" = 0 ] || fail 'Hook 注入白名单不是 root 所有；未执行清理。'
-FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$.hook-filter.plist"
+FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$.hook-filter.plist"
 cp -p "$TWEAK_FILTER" "$FILTER_BACKUP" || fail '无法备份 Hook 注入白名单；未执行清理。'
 /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || fail 'Hook 注入白名单格式无效；未执行清理。'
 FILTER_INDEX=0
