@@ -3,7 +3,24 @@ import Foundation
 struct DeviceProfile: Identifiable, Codable, Equatable {
     var id: UUID = UUID()
     var name: String = "新测试环境"
-    var deviceModel: String = "iPhone 12"
+    var deviceModel: String = "iPhone 12" {
+        didSet {
+            guard oldValue != deviceModel, let hardware = Self.hardwareByModel[deviceModel] else { return }
+            productType = hardware.product
+            hwModelStr = hardware.board
+        }
+    }
+
+    static let hardwareByModel: [String: (product: String, board: String)] = [
+        "iPhone 12": ("iPhone13,2", "D53gAP"),
+        "iPhone 12 Pro": ("iPhone13,3", "D53pAP"),
+        "iPhone 13": ("iPhone14,5", "D17AP"),
+        "iPhone 13 Pro": ("iPhone14,2", "D63AP"),
+        "iPhone 14": ("iPhone14,7", "D27AP"),
+        "iPhone 14 Pro": ("iPhone15,2", "D73AP"),
+        "iPhone 15": ("iPhone15,4", "D37AP"),
+        "iPhone 15 Pro": ("iPhone16,1", "D83AP")
+    ]
     var iosVersion: String = "16.2"
     var language: String = "zh-Hans"
     var region: String = "CN"
