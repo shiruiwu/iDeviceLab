@@ -134,6 +134,11 @@ mkdir -p "$CACHE_DIR" || fail '无法创建目标 App 的 Keychain 清理任务�
 [ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] || fail 'Caches 目录不安全；已触发自动回滚。'
 chown mobile:mobile "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录权限；已触发自动回滚。'
 chmod 0700 "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录模式；已触发自动回滚。'
+# Ensure the tweak is injected into the selected app process, not only Apple daemons.
+TWEAK_FILTER="$JBROOT/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
+[ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] || fail '找不到安全的 Hook 注入白名单；未排队钥匙串清理。'
+/usr/bin/plutil -replace Filter.Bundles.3 -string "$BUNDLE_ID" "$TWEAK_FILTER" || fail '无法把目标 App 加入 Hook 注入白名单。'
+/usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || fail 'Hook 注入白名单校验失败。'
 REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 [ "${#REQUEST_ID}" -eq 32 ] || fail '无法生成 Keychain 清理任务编号；已触发自动回滚。'
 REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
