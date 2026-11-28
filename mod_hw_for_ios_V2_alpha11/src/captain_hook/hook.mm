@@ -28,6 +28,8 @@
 #include <Foundation/NSProcessInfo.h>
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <Security/SecTrust.h>
+#include <Security/Security.h>
+#include <Security/SecTask.h>
 #include <unistd.h>
 #include <pwd.h>
 
@@ -152,6 +154,101 @@ CHOptimizedMethod2(self, LakituResponse*, LakituResponse, initWithURLResponse, N
     return CHSuper2(LakituResponse, initWithURLResponse, resp, data, data);
 }
 
+
+
+// Execute a queued, app-scoped Keychain cleanup request inside the target app.
+// The request is deliberately restricted to this process's own application-identifier
+// access group. Shared groups and synchronizable (iCloud) items are excluded.
+static NSString *ModHWKeychainRequestPath(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/.modhw-keychain-clean.request.plist"];
+}
+static NSString *ModHWKeychainResultPath(void) {
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/.modhw-keychain-clean.result.plist"];
+}
+static BOOL ModHWValidRequestToken(NSString *value) {
+    if (![value isKindOfClass:NSString.class] || value.length != 32) return NO;
+    NSCharacterSet *bad = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdef"] invertedSet];
+    return [value rangeOfCharacterFromSet:bad].location == NSNotFound;
+}
+static void ModHWRunQueuedKeychainCleanup(void) {
+    @autoreleasepool {
+        NSString *requestPath = ModHWKeychainRequestPath();
+        NSDictionary *request = [NSDictionary dictionaryWithContentsOfFile:requestPath];
+        if (![request isKindOfClass:NSDictionary.class]) return;
+        NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
+        NSString *requestedBundle = request[@"bundleIdentifier"];
+        NSString *requestID = request[@"requestID"];
+        if (![bundleID isKindOfClass:NSString.class] || ![requestedBundle isEqualToString:bundleID] ||
+            !ModHWValidRequestToken(requestID)) return;
+
+        SecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+        CFErrorRef entitlementError = NULL;
+        CFTypeRef entitlement = task ? SecTaskCopyValueForEntitlement(task, CFSTR("application-identifier"), &entitlementError) : NULL;
+        NSString *applicationIdentifier = entitlement && CFGetTypeID(entitlement) == CFStringGetTypeID()
+            ? [(__bridge NSString *)entitlement copy] : nil;
+        if (entitlement) CFRelease(entitlement);
+        if (entitlementError) CFRelease(entitlementError);
+        if (task) CFRelease(task);
+
+        BOOL validIdentifier = [applicationIdentifier isKindOfClass:NSString.class] &&
+            [applicationIdentifier hasSuffix:[@"." stringByAppendingString:bundleID]] &&
+            applicationIdentifier.length > bundleID.length + 1;
+        NSMutableArray *items = [NSMutableArray array];
+        BOOL success = validIdentifier;
+        if (validIdentifier) {
+            NSArray *classes = @[
+                (__bridge id)kSecClassGenericPassword,
+                (__bridge id)kSecClassInternetPassword,
+                (__bridge id)kSecClassCertificate,
+                (__bridge id)kSecClassKey,
+                (__bridge id)kSecClassIdentity
+            ];
+            for (id itemClass in classes) {
+                NSDictionary *query = @{
+                    (__bridge id)kSecClass: itemClass,
+                    (__bridge id)kSecAttrAccessGroup: applicationIdentifier,
+                    (__bridge id)kSecAttrSynchronizable: @NO
+                };
+                OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+                BOOL classOK = (status == errSecSuccess || status == errSecItemNotFound);
+                success = success && classOK;
+                [items addObject:@{
+                    @"class": itemClass,
+                    @"status": @(status),
+                    @"success": @(classOK)
+                }];
+            }
+        }
+
+        NSDictionary *result = @{
+            @"bundleIdentifier": bundleID,
+            @"requestID": requestID,
+            @"success": @(success),
+            @"scope": validIdentifier ? applicationIdentifier : @"application-identifier entitlement unavailable or mismatched",
+            @"items": items,
+            @"completedAt": @([[NSDate date] timeIntervalSince1970]),
+            @"error": validIdentifier ? (success ? @"" : @"One or more SecItemDelete operations failed; see per-class OSStatus.") : @"Could not securely determine this app's private application-identifier access group."
+        };
+        NSString *temporary = [ModHWKeychainResultPath() stringByAppendingFormat:@".tmp.%@", requestID];
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:result
+            format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+        if (data && [data writeToFile:temporary options:NSDataWritingAtomic error:nil]) {
+            chmod(temporary.fileSystemRepresentation, 0600);
+            rename(temporary.fileSystemRepresentation, ModHWKeychainResultPath().fileSystemRepresentation);
+            unlink(requestPath.fileSystemRepresentation);
+        } else {
+            unlink(temporary.fileSystemRepresentation);
+        }
+        [applicationIdentifier release];
+    }
+}
+static void ModHWScheduleQueuedKeychainCleanup(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        ModHWRunQueuedKeychainCleanup();
+    });
+}
+
 void LakituResponse_initWithURLResponse() {
     TRY_BEGIN
     CHLoadLateClass(LakituResponse);
@@ -191,6 +288,7 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
     dlopen("libmis.dylib", RTLD_LAZY | RTLD_NOW);
     dlopen("libmacho.dylib", RTLD_LAZY | RTLD_NOW);
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    ModHWScheduleQueuedKeychainCleanup();
     LakituResponse_initWithURLResponse();
     EscrowGenericResponse_initWithURLResponse();
     [pool drain];
