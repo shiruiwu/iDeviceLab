@@ -16,20 +16,18 @@ struct ProfileManagerView: View {
     @State private var showApplyConfirmation = false
     @State private var hookStatusLoading: Set<String> = []
     @State private var hookRuntimeStatus: [String: String] = [:]
+    @State private var showingDeviceEditor = false
 
     var body: some View {
         NavigationView {
             VStack(spacing: 0) {
-                header
-                if let profile = store.selectedProfile {
-                    profileForm(profile: profile)
+                if showingDeviceEditor, let profile = store.selectedProfile {
+                    editorHeader(profile: profile)
+                    deviceEditorForm(profile: profile)
                 } else {
-                    VStack(spacing: 10) {
-                        Image(systemName: "square.stack.3d.up").font(.largeTitle)
-                        Text("没有配置")
-                    }
+                    header
+                    appBindingForm
                 }
-                footer
             }
             .navigationBarHidden(true)
             .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.json]) { result in
@@ -64,6 +62,81 @@ struct ProfileManagerView: View {
             }
         }
         .accentColor(.cyan)
+    }
+
+    private var appBindingForm: some View {
+        Form {
+            if let profile = store.selectedProfile {
+                Section {
+                    Picker("当前配置", selection: Binding(
+                        get: { store.selectedID ?? profile.id },
+                        set: { store.selectedID = $0 }
+                    )) {
+                        ForEach(store.profiles) { item in Text(item.name).tag(item.id) }
+                    }
+                    Button {
+                        showingDeviceEditor = true
+                    } label: {
+                        Label("编辑设备配置", systemImage: "slider.horizontal.3")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .buttonStyle(.borderedProminent)
+                } header: {
+                    Text("当前测试环境")
+                } footer: {
+                    Text("设备参数保存在本机配置中。应用 Hook 前可在下一页编辑并检查参数。")
+                }
+                appBindingSection(profile: profile)
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "square.stack.3d.up").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("没有配置").font(.headline)
+                    Text("新增一个测试环境以开始管理应用。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                    Button("新增配置") { store.addProfile() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, minHeight: 260)
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func deviceEditorForm(profile: DeviceProfile) -> some View {
+        Form {
+            profileManagementSection(profile: profile)
+            environmentSection(profile: profile)
+            testValuesSection(profile: profile)
+            hookConfigurationSection(profile: profile)
+            randomizationSection
+            backupSection
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func editorHeader(profile: DeviceProfile) -> some View {
+        HStack(spacing: 12) {
+            Button { showingDeviceEditor = false } label: {
+                Image(systemName: "chevron.left").font(.headline).padding(10)
+                    .background(.white.opacity(0.18), in: Circle())
+            }
+            .accessibilityLabel("返回应用管理")
+            VStack(alignment: .leading, spacing: 3) {
+                Text(profile.name).font(.title2.bold())
+                Text("设备参数与 Hook 测试标识").font(.caption).opacity(0.85)
+            }
+            Spacer()
+            Button { store.addProfile() } label: {
+                Image(systemName: "plus").font(.headline).padding(10)
+                    .background(.white.opacity(0.18), in: Circle())
+            }
+            .accessibilityLabel("新增配置")
+        }
+        .foregroundStyle(.white)
+        .padding()
+        .background(LinearGradient(colors: [Color(red: 0.08, green: 0.42, blue: 0.92), Color(red: 0.20, green: 0.70, blue: 0.98)], startPoint: .topLeading, endPoint: .bottomTrailing))
     }
 
     private func profileForm(profile: DeviceProfile) -> some View {
