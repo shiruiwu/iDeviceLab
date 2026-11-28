@@ -21,6 +21,7 @@
 #include <mach/error.h>
 #include <mach/message.h>
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <ptrauth.h>
 #include <execinfo.h>
