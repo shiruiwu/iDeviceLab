@@ -1286,16 +1286,25 @@ struct ContentView: View {
         Task {
             defer { appsLoading = false }
             do {
-                var request = URLRequest(url: URL(string: "http://127.0.0.1:18081/apps")!)
-                request.httpMethod = "GET"
-                request.timeoutInterval = 5
-                request.cachePolicy = .reloadIgnoringLocalCacheData
-                let (data, response) = try await URLSession.shared.data(for: request)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                // Manager upgrades change its code signature. Revalidate and
+                // refresh the existing helper pin before making the read-only
+                // inventory request so first launch and post-upgrade work
+                // without asking the user to discover a separate settings page.
+                let helperStatus = try await MaintenanceClient.request(action: "status")
+                if helperStatus.paired != true {
+                    let pairing = try await MaintenanceClient.request(action: "pair")
+                    guard pairing.ok, pairing.paired == true else {
+                        throw NSError(domain: "MaintenanceHelper", code: 13, userInfo: [
+                            NSLocalizedDescriptionKey: pairing.error ?? "Root Helper 配对失败，无法读取应用清单。"
+                        ])
+                    }
+                }
+                let result = try await MaintenanceClient.request(action: "installed-apps")
+                guard result.ok, let output = result.output,
+                      let data = output.data(using: .utf8),
                       let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      payload["ok"] as? Bool == true,
                       let rows = payload["apps"] as? [[String: Any]] else {
-                    appInventoryStatus = "Core 返回的应用清单格式无效"
+                    appInventoryStatus = result.error ?? "Root Helper 返回的应用清单格式无效"
                     installedApps = []
                     return
                 }
@@ -1307,10 +1316,19 @@ struct ContentView: View {
                 if !installedApps.contains(where: { $0.bundleIdentifier == selectedProfileBundleID }) {
                     selectedProfileBundleID = installedApps.first?.bundleIdentifier ?? ""
                 }
-                appInventoryStatus = "已读取 \(installedApps.count) 个应用（只读清单）"
+                let containerCount = payload["containerCount"] as? Int ?? 0
+                let bundleCount = payload["bundleCount"] as? Int ?? 0
+                let warnings = payload["warnings"] as? [String] ?? []
+                if installedApps.isEmpty {
+                    appInventoryStatus = "已扫描 \(containerCount) 个容器、\(bundleCount) 个 App 包，但未读取到有效 Bundle ID"
+                } else if warnings.isEmpty {
+                    appInventoryStatus = "已从系统应用容器读取 \(installedApps.count) 个应用（只读清单）"
+                } else {
+                    appInventoryStatus = "已读取 \(installedApps.count) 个应用；另有 \(warnings.count) 个容器读取失败"
+                }
             } catch {
                 installedApps = []
-                appInventoryStatus = "读取失败：\(error.localizedDescription)"
+                appInventoryStatus = "读取失败：\(error.localizedDescription)；请确认 Core / Root Helper 已安装并在设置页完成配对"
             }
         }
     }

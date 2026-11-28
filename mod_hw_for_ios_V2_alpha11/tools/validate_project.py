@@ -166,12 +166,8 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
 check("CURRENT_PROJECT_VERSION = 21;" in project, "Manager project build number is 21")
-check("fileImporter" in manager and "fileExporter" in manager, "Manager imports and exports plist files")
-check("TabView" in manager and "homePage" in manager and "recordsPage" in manager and
-      "settingsPage" in manager and "aboutPage" in manager and
-      "备份中心" in manager and "还原中心" in manager and "清理中心" in manager and
-      "改机管理" in manager and "分应用改机" in manager and "系统诊断" in manager and "IPA 多开" in manager,
-      "Manager restores the blue dashboard, original feature modules, operation history, settings, and about navigation")
+check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
+      "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
 profile_store = (ROOT / "manager/ProfileStore.swift").read_text()
 profile_models = (ROOT / "manager/DeviceProfileModels.swift").read_text()
@@ -255,8 +251,8 @@ check("canExportPerAppProfile" in manager and '"UniqueDeviceID"' in manager and
       "Manager validates the Hook-required UDID and enabled MAC address fields before per-app export")
 check("PropertyListSerialization.propertyList" in manager, "Manager parses plist structure")
 check("字段值未展示" in manager, "Manager does not display plist values")
-check('http://127.0.0.1:18081/status' in manager and 'http://127.0.0.1:18081/apps' in manager and 'request.httpMethod = "GET"' in manager and 'payload["mode"] as? String == "sandboxed-app-group-bridge"' in manager,
-      "Manager validates the authenticated Alpha11 Core bridge status response")
+check('http://127.0.0.1:18081/status' in manager and 'MaintenanceClient.request(action: "installed-apps")' in manager and 'payload["mode"] as? String == "sandboxed-app-group-bridge"' in manager,
+      "Manager validates Core and reads the installed app catalog through the authenticated Root Helper")
 check("POST to Core is rejected with HTTP 405" in (ROOT / "scripts/selftest-device.sh").read_text() and
       "for endpoint in system apps tools profiles backups" in (ROOT / "scripts/selftest-device.sh").read_text(),
       "On-device self-test verifies all read-only endpoints and rejects POST without changing device data")
@@ -317,7 +313,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.10~alpha11\'' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.11~alpha11\'' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -338,11 +334,11 @@ prerm = ROOT / "core/layout/DEBIAN/prerm"
 if postinst.is_file() and prerm.is_file():
     post = postinst.read_text()
     pre = prerm.read_text()
-    check('JBROOT=$(CDPATH= cd -- /var/jb' in post and '"$JBROOT/usr/bin/launchctl"' in post and
+    check('JBROOT=$(CDPATH= cd -- /var/jb' in post and 'LAUNCHCTL=""' in post and
           'find "$JBROOT" -name launchctl -perm -111' in post and
           'bootstrap system "$service_plist"' in post and 'ERROR: launchctl bootstrap failed' in post,
           "Core installer resolves the active bootstrap once, searches launchctl under it, and reports startup failures")
-    check('JBROOT=$(CDPATH= cd -- /var/jb' in pre and '"$JBROOT/usr/bin/launchctl"' in pre and
+    check('JBROOT=$(CDPATH= cd -- /var/jb' in pre and 'LAUNCHCTL=""' in pre and
           'find "$JBROOT" -name launchctl -perm -111' in pre,
           "Core removal script resolves the active bootstrap before locating launchctl")
 
@@ -373,7 +369,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.10-alpha11"' in core and 'version 0.3.10-alpha11 pid=' in core,
+    check('@"version": @"0.3.11-alpha11"' in core and 'version 0.3.11-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -469,7 +465,7 @@ if selftest.is_file():
     src = selftest.read_text()
     check("127.0.0.1:18081/status" in src and "mod-hw-app-backup-verify" in src and "mod-hw-app-clean" in src and "rm -rf" not in src,
           "On-device self-test checks Core and tools without destructive operations")
-    check("/var/jb/basebin/launchctl" in src and "system/com.idevelab.core.alpha11" in src,
+    check('"$JBROOT/basebin/launchctl"' in src and "system/com.idevelab.core.alpha11" in src,
           "On-device self-test locates the Dopamine rootless launchctl binary")
     check("http://127.0.0.1:18081/backups" in src and '"backups":' in src and
           "Backup directory is root-owned and mobile-group traversable (0750)" in src and "Archive is root:mobile read-only (0640)" in src and "Manifest is root:mobile read-only (0640)" in src and

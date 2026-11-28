@@ -864,6 +864,54 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     if ([action isEqualToString:@"status"]) {
         return @{@"ok": @YES, @"paired": @NO, @"helper": @"Alpha11 Maintenance Helper"};
     }
+    if ([action isEqualToString:@"installed-apps"]) {
+        // The Core daemon runs as mobile and cannot enumerate other apps'
+        // protected bundle containers. Perform this read-only inventory from
+        // the already authenticated, root-owned maintenance helper instead.
+        NSString *root = @"/var/containers/Bundle/Application";
+        NSError *scanError = nil;
+        NSArray *containers = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:&scanError];
+        if (!containers) {
+            NSString *message = [NSString stringWithFormat:@"无法读取系统应用容器目录 %@：%@",
+                root, scanError.localizedDescription ?: @"未知错误"];
+            return Failure(message);
+        }
+        NSMutableArray *apps = [NSMutableArray array];
+        NSUInteger bundleCount = 0;
+        NSMutableArray *warnings = [NSMutableArray array];
+        for (NSString *container in containers) {
+            if ([container hasPrefix:@"."]) continue;
+            NSString *containerPath = [root stringByAppendingPathComponent:container];
+            NSError *containerError = nil;
+            NSArray *children = [NSFileManager.defaultManager contentsOfDirectoryAtPath:containerPath error:&containerError];
+            if (!children) {
+                if (warnings.count < 8) [warnings addObject:[NSString stringWithFormat:@"%@：%@", container, containerError.localizedDescription ?: @"读取失败"]];
+                continue;
+            }
+            for (NSString *child in children) {
+                if (![child.pathExtension.lowercaseString isEqualToString:@"app"]) continue;
+                bundleCount++;
+                NSString *appPath = [containerPath stringByAppendingPathComponent:child];
+                NSString *plistPath = [appPath stringByAppendingPathComponent:@"Info.plist"];
+                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+                NSString *bundleID = info[@"CFBundleIdentifier"];
+                if (![bundleID isKindOfClass:NSString.class] || bundleID.length == 0) continue;
+                NSString *name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: child.stringByDeletingPathExtension;
+                NSString *version = info[@"CFBundleShortVersionString"] ?: @"";
+                [apps addObject:@{@"name": name, @"bundleIdentifier": bundleID, @"version": version}];
+            }
+        }
+        [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+        }];
+        NSDictionary *inventory = @{@"apps": apps, @"scanRoot": root,
+                                    @"containerCount": @(containers.count), @"bundleCount": @(bundleCount),
+                                    @"warnings": warnings};
+        NSData *data = [NSJSONSerialization dataWithJSONObject:inventory options:0 error:nil];
+        NSString *output = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (!output) return Failure(@"应用清单序列化失败。");
+        return @{@"ok": @YES, @"action": action, @"output": output};
+    }
     if ([action isEqualToString:@"hook-status"]) {
         return HookRuntimeStatus(request[@"bundleID"]);
     }
@@ -925,7 +973,7 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     } else if ([action isEqualToString:@"acceptance-iphone12"]) {
         path = JailbreakPath(@"usr/bin/mod-hw-acceptance-iphone12");
     } else {
-        return Failure(@"只允许 status、backup、verify、restore、clean、config-backup、config-restore、keychain-diagnose、diagnose-config、selftest、acceptance-iphone12、keychain-clean-status、hook-status。");
+        return Failure(@"只允许 status、installed-apps、backup、verify、restore、clean、config-backup、config-restore、keychain-diagnose、diagnose-config、selftest、acceptance-iphone12、keychain-clean-status、hook-status。");
     }
 
     if (!path || access(path.fileSystemRepresentation, X_OK) != 0)
