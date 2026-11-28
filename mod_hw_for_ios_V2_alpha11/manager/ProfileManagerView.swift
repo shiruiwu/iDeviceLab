@@ -341,6 +341,8 @@ struct ProfileManagerView: View {
                         Text("语言 / 地区：\(boundProfile.language) / \(boundProfile.region)")
                         Text("时区：\(boundProfile.timeZone)")
                         Text("网络场景：\(boundProfile.network)")
+                        Text("Hook 电量目标：\(boundProfile.batteryPercent)%")
+                        Text("Hook 物理内存目标：\(boundProfile.memoryGB) GB")
                         Text("测试坐标：\(String(format: "%.4f", boundProfile.latitude)), \(String(format: "%.4f", boundProfile.longitude))")
                         Text("测试 UUID：\(boundProfile.testIdentifier)")
                         Text("Hook UDID：\(boundProfile.uniqueDeviceID ?? "未填写")")
@@ -425,11 +427,11 @@ struct ProfileManagerView: View {
     private func testValuesSection(profile: DeviceProfile) -> some View {
         Section {
             HStack {
-                Stepper("电量测试值：\(profile.batteryPercent)%", value: binding(\.batteryPercent, profile: profile), in: 1...100)
+                Stepper("Hook 电量：\(profile.batteryPercent)%", value: binding(\.batteryPercent, profile: profile), in: 1...100)
                 randomButton("batteryPercent")
             }
             HStack {
-                Stepper("内存测试标签：\(profile.memoryGB) GB", value: binding(\.memoryGB, profile: profile), in: 2...16, step: 2)
+                Stepper("Hook 物理内存：\(profile.memoryGB) GB", value: binding(\.memoryGB, profile: profile), in: 2...16, step: 2)
                 randomButton("memoryGB")
             }
             HStack {
@@ -438,6 +440,8 @@ struct ProfileManagerView: View {
                 randomButton("testIdentifier")
             }
             TextField("测试 UUID", text: binding(\.testIdentifier, profile: profile))
+            Text("应用 Hook 后，目标进程中 UIDevice 电量、NSProcessInfo 物理内存及 hw.memsize 查询会使用这里的值；具体结果可在“检查 Hook”中逐项查看。")
+                .font(.caption).foregroundStyle(.secondary)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack {
                 Text("纬度")

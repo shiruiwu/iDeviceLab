@@ -25,9 +25,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build23.ipa" in ipa and "CURRENT_PROJECT_VERSION=23" in ipa and
+check("mod_hw_manager_trollstore_build24.ipa" in ipa and "CURRENT_PROJECT_VERSION=24" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build23 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build24 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -165,6 +165,9 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "FetchHookProfileFromHelper" in gestalt_source and '"hook-profile"' in gestalt_source and
       "PrepareHookProfile" in gestalt_source and
       "RunHookFieldSelfTest" in gestalt_source and "CFEqual(actual" in gestalt_source and
+      "replace_UIDeviceBatteryLevel" in gestalt_source and "replace_NSProcessInfoPhysicalMemory" in gestalt_source and
+      "hw.memsize" in gestalt_source and "sysctl.HW_MEMSIZE" in gestalt_source and
+      "API.UIDevice.batteryLevel" in gestalt_source and "API.NSProcessInfo.physicalMemory" in gestalt_source and
       "gModHWFieldTests" in gestalt_source and
       "cf_device[@\"PhoneNumber\"]" in gestalt_source and "__CTSettingCopyMyPhoneNumber()" in gestalt_source and
       "gModHWMGCopyAnswerInstalled" in gestalt_source and "gModHWConfigLoaded" in gestalt_source and
@@ -182,7 +185,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 23;" in project, "Manager project build number is 23")
+check("CURRENT_PROJECT_VERSION = 24;" in project, "Manager project build number is 24")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -199,6 +202,7 @@ check("hookConfiguration" in profile_models and "UniqueDeviceID" in profile_mode
       "InternationalMobileEquipmentIdentity" in profile_models and "WifiAddress" in profile_models and
       "BluetoothAddress" in profile_models and "IDFA" in profile_models and "IDFV" in profile_models and
       "PhoneNumber" in profile_models and "phoneNumber" in profile_view and
+      'values["BatteryPercent"]' in profile_models and 'values["MemoryGB"]' in profile_models and
       "randomizeHookIdentifiers" in profile_store,
       "Persistent profiles include Hook identifiers and configurable CoreTelephony phone number")
 helper_source = (ROOT / "core/maintenance_helper.m").read_text()
@@ -331,7 +335,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.15~alpha11\'' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.16~alpha11\'' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -387,7 +391,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.15-alpha11"' in core and 'version 0.3.15-alpha11 pid=' in core,
+    check('@"version": @"0.3.16-alpha11"' in core and 'version 0.3.16-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -441,7 +445,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.12~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.13~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

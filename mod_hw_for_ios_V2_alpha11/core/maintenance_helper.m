@@ -506,8 +506,8 @@ static BOOL ValidMACAddress(NSString *value) {
 }
 
 static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) {
-    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 16) {
-        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 16 个字段。";
+    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 18) {
+        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 18 个字段。";
         return NO;
     }
     NSSet *stringKeys = [NSSet setWithArray:@[
@@ -518,9 +518,10 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
     NSSet *booleanKeys = [NSSet setWithArray:@[
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData"
     ]];
+    NSSet *integerKeys = [NSSet setWithArray:@[@"BatteryPercent", @"MemoryGB"]];
     for (id rawKey in profile) {
         if (![rawKey isKindOfClass:NSString.class] ||
-            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey])) {
+            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey] && ![integerKeys containsObject:rawKey])) {
             if (errorMessage) *errorMessage = @"Hook 配置包含未允许的字段。";
             return NO;
         }
@@ -561,6 +562,19 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
             }
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 格式无效。", rawKey];
+                return NO;
+            }
+        } else if ([integerKeys containsObject:rawKey]) {
+            if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 必须是整数。", rawKey];
+                return NO;
+            }
+            double number = [value doubleValue];
+            BOOL valid = (double)(NSInteger)number == number;
+            if ([rawKey isEqualToString:@"BatteryPercent"]) valid = valid && number >= 1 && number <= 100;
+            else valid = valid && number >= 2 && number <= 16 && ((NSInteger)number % 2) == 0;
+            if (!valid) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 数值超出允许范围。", rawKey];
                 return NO;
             }
         } else {

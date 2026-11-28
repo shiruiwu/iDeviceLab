@@ -14,6 +14,7 @@
 #import <Security/Security.h>
 #include <stdint.h>
 #include <string.h>
+#include <math.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #if __arm64e__
@@ -78,6 +79,9 @@ static BOOL gModHWConfigLoaded = NO;
 static BOOL gModHWMGCopyAnswerInstalled = NO;
 static BOOL gModHWMGCopyMultipleAnswersInstalled = NO;
 static BOOL gModHWSysctlByNameInstalled = NO;
+static BOOL gModHWBatteryHookInstalled = NO;
+static BOOL gModHWMemoryHookInstalled = NO;
+static uint64_t gModHWConfiguredMemoryBytes = 0;
 static NSDictionary *gModHWFieldTests = nil;
 
 OBJC_EXPORT const char *object_getClassName(id obj);
@@ -975,12 +979,23 @@ static int CopyModelValue(const char *value, size_t length, void *oldp, size_t *
   memcpy(oldp, value, length);
   return 0;
 }
+static int CopyRawValue(const void *value, size_t length, void *oldp, size_t *oldlenp) {
+  if (value == NULL || oldlenp == NULL) { errno = EINVAL; return -1; }
+  if (oldp == NULL) { *oldlenp = length; return 0; }
+  size_t capacity = *oldlenp;
+  *oldlenp = length;
+  if (capacity < length) { errno = ENOMEM; return -1; }
+  memcpy(oldp, value, length);
+  return 0;
+}
 static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen){
   if (name != NULL && oldlenp != NULL && newp == NULL) {
     if (strcmp(name, "hw.model") == 0 && ModelDataLen > 0)
       return CopyModelValue(ModelData, (size_t)ModelDataLen, oldp, oldlenp);
     if (strcmp(name, "hw.machine") == 0 && MachineDataLen > 0)
       return CopyModelValue(MachineData, (size_t)MachineDataLen, oldp, oldlenp);
+    if (strcmp(name, "hw.memsize") == 0 && gModHWConfiguredMemoryBytes > 0)
+      return CopyRawValue(&gModHWConfiguredMemoryBytes, sizeof(gModHWConfiguredMemoryBytes), oldp, oldlenp);
   }
   return orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
 }
@@ -988,6 +1003,34 @@ static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, v
 static void hook_sysctlbyname() {
   CallMSHookFunction((void*)sysctlbyname, (void*)replace_sysctlbyname, (void**)&orig_sysctlbyname);
   gModHWSysctlByNameInstalled = (orig_sysctlbyname != NULL);
+}
+
+static float (*orig_UIDeviceBatteryLevel)(id, SEL) = NULL;
+static float replace_UIDeviceBatteryLevel(id self, SEL selector) {
+  NSNumber *configured = [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class] ? cf_device[@"BatteryPercent"] : nil;
+  if (configured) return configured.floatValue / 100.0f;
+  return orig_UIDeviceBatteryLevel ? orig_UIDeviceBatteryLevel(self, selector) : -1.0f;
+}
+
+static uint64_t (*orig_NSProcessInfoPhysicalMemory)(id, SEL) = NULL;
+static uint64_t replace_NSProcessInfoPhysicalMemory(id self, SEL selector) {
+  if (gModHWConfiguredMemoryBytes > 0) return gModHWConfiguredMemoryBytes;
+  return orig_NSProcessInfoPhysicalMemory ? orig_NSProcessInfoPhysicalMemory(self, selector) : 0;
+}
+
+static void hook_test_device_metrics(void) {
+  Class deviceClass = objc_getClass("UIDevice");
+  if (deviceClass != Nil && [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class]) {
+    _HookMessage(deviceClass, "batteryLevel", (void *)replace_UIDeviceBatteryLevel,
+                 (void **)&orig_UIDeviceBatteryLevel);
+    gModHWBatteryHookInstalled = (orig_UIDeviceBatteryLevel != NULL);
+  }
+  Class processInfoClass = objc_getClass("NSProcessInfo");
+  if (processInfoClass != Nil && gModHWConfiguredMemoryBytes > 0) {
+    _HookMessage(processInfoClass, "physicalMemory", (void *)replace_NSProcessInfoPhysicalMemory,
+                 (void **)&orig_NSProcessInfoPhysicalMemory);
+    gModHWMemoryHookInstalled = (orig_NSProcessInfoPhysicalMemory != NULL);
+  }
 }
 //////////////////////////////////////////////////////////
 //sysctl
@@ -1000,6 +1043,10 @@ int replace_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *
       return CopyModelValue(MachineData, (size_t)MachineDataLen, oldp, oldlenp);
     if (name[1] == HW_MODEL && ModelDataLen > 0)
       return CopyModelValue(ModelData, (size_t)ModelDataLen, oldp, oldlenp);
+#ifdef HW_MEMSIZE
+    if (name[1] == HW_MEMSIZE && gModHWConfiguredMemoryBytes > 0)
+      return CopyRawValue(&gModHWConfiguredMemoryBytes, sizeof(gModHWConfiguredMemoryBytes), oldp, oldlenp);
+#endif
   }
   return orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen);
 }
@@ -1274,6 +1321,44 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       results[testKey] = HookSelfTestResult([actualString isEqualToString:expected]);
     }
 
+    NSNumber *batteryPercent = [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class] ? cf_device[@"BatteryPercent"] : nil;
+    if (batteryPercent) {
+      Class deviceClass = objc_getClass("UIDevice");
+      id device = deviceClass ? ((id (*)(id, SEL))objc_msgSend)(deviceClass, sel_registerName("currentDevice")) : nil;
+      float (*sendFloatMessage)(id, SEL) = (float (*)(id, SEL))objc_msgSend;
+      if (!gModHWBatteryHookInstalled || !device) {
+        results[@"API.UIDevice.batteryLevel"] = @"unavailable";
+      } else {
+        float actual = sendFloatMessage(device, sel_registerName("batteryLevel"));
+        float expected = batteryPercent.floatValue / 100.0f;
+        results[@"API.UIDevice.batteryLevel"] = HookSelfTestResult(fabsf(actual - expected) < 0.0001f);
+      }
+    }
+
+    if (gModHWConfiguredMemoryBytes > 0) {
+      Class processInfoClass = objc_getClass("NSProcessInfo");
+      id processInfo = processInfoClass ? ((id (*)(id, SEL))objc_msgSend)(processInfoClass, sel_registerName("processInfo")) : nil;
+      uint64_t (*sendUInt64Message)(id, SEL) = (uint64_t (*)(id, SEL))objc_msgSend;
+      if (!gModHWMemoryHookInstalled || !processInfo) {
+        results[@"API.NSProcessInfo.physicalMemory"] = @"unavailable";
+      } else {
+        uint64_t actual = sendUInt64Message(processInfo, sel_registerName("physicalMemory"));
+        results[@"API.NSProcessInfo.physicalMemory"] = HookSelfTestResult(actual == gModHWConfiguredMemoryBytes);
+      }
+
+      size_t length = sizeof(uint64_t);
+      uint64_t byName = 0;
+      int byNameResult = sysctlbyname("hw.memsize", &byName, &length, NULL, 0);
+      results[@"sysctl.hw.memsize"] = HookSelfTestResult(byNameResult == 0 && byName == gModHWConfiguredMemoryBytes);
+#ifdef HW_MEMSIZE
+      int mib[2] = {CTL_HW, HW_MEMSIZE};
+      length = sizeof(uint64_t);
+      uint64_t byMib = 0;
+      int byMibResult = sysctl(mib, 2, &byMib, &length, NULL, 0);
+      results[@"sysctl.HW_MEMSIZE"] = HookSelfTestResult(byMibResult == 0 && byMib == gModHWConfiguredMemoryBytes);
+#endif
+    }
+
     NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;
     if (phone.length > 0) {
       void *telephony = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
@@ -1319,10 +1404,14 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
     return;
   }
   dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_NOW);
+  NSNumber *memoryGB = [cf_device[@"MemoryGB"] isKindOfClass:NSNumber.class] ? cf_device[@"MemoryGB"] : nil;
+  if (memoryGB.integerValue >= 2 && memoryGB.integerValue <= 16 && (memoryGB.integerValue % 2) == 0)
+    gModHWConfiguredMemoryBytes = (uint64_t)memoryGB.unsignedLongLongValue * 1024ULL * 1024ULL * 1024ULL;
   initGlobalSysCtl();
   MobileGestaltHooker();
   hook_sysctlbyname();
   hook_sysctl();
+  hook_test_device_metrics();
   hook_uname();
   CTMobileEquipmentInfo_setIMEI();
   CTMobileEquipmentInfo_setMEID();

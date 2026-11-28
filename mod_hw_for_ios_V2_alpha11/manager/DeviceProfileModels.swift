@@ -78,6 +78,8 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
         if let uniqueDeviceIDData { values["UniqueDeviceIDData"] = uniqueDeviceIDData }
         if let wifiAddressData { values["WifiAddressData"] = wifiAddressData }
         if let bluetoothAddressData { values["BluetoothAddressData"] = bluetoothAddressData }
+        values["BatteryPercent"] = batteryPercent
+        values["MemoryGB"] = memoryGB
         return values
     }
 
