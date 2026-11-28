@@ -115,8 +115,13 @@ check('"/var/jb/Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate"' in 
 hook_filter_path = ROOT / "layout/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
 hook_filter = plistlib.loads(hook_filter_path.read_bytes())
 hook_filter_config = hook_filter.get("Filter", {})
-check(hook_filter_config.get("Mode") == "Any" and "com.apple.UIKit" in hook_filter_config.get("Bundles", []),
-      "Substrate filter loads the Hook in UIKit apps while retaining explicit daemon targets")
+required_kuaishou_bundles = {"com.jiangjia.gif", "com.kuaishou.nebula"}
+check(hook_filter_config.get("Mode") == "Any" and "com.apple.UIKit" in hook_filter_config.get("Bundles", []) and
+      required_kuaishou_bundles.issubset(set(hook_filter_config.get("Bundles", []))),
+      "Substrate filter includes Kwai and Kwai Lite while retaining explicit system targets")
+package_hook_filter = plistlib.loads((ROOT / "mod_hw_for_ios.plist").read_bytes())
+check(required_kuaishou_bundles.issubset(set(package_hook_filter.get("Filter", {}).get("Bundles", []))),
+      "Theos package source includes both Kwai Bundle IDs in its injection filter")
 check("IsHexStringOfLength(str, 12)" in gestalt_source and "IsHexStringOfLength(hex, 40)" in gestalt_source,
       "Hardware-address and UDID hex inputs require exact lengths and hexadecimal characters")
 check(gestalt_source.count("if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);") == 6,
@@ -423,7 +428,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.7~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.8~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

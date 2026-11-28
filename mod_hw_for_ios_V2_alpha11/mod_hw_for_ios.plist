@@ -19,6 +19,8 @@
       <string>com.apple.UIKit</string>
       <string>com.apple.Preferences</string>
       <string>com.apple.AuthKit</string>
+      <string>com.jiangjia.gif</string>
+      <string>com.kuaishou.nebula</string>
     </array>
   </dict>
 </dict>
