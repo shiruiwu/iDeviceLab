@@ -29,7 +29,12 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <Security/SecTrust.h>
 #include <Security/Security.h>
-#include <Security/SecTask.h>
+
+// SecTask declarations are provided here because some public iOS SDK revisions
+// omit the private SecTask header while Security.framework exports these APIs.
+typedef struct __SecTask *SecTaskRef;
+extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
 #include <unistd.h>
 #include <pwd.h>
 
