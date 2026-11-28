@@ -469,7 +469,7 @@ if selftest.is_file():
     src = selftest.read_text()
     check("127.0.0.1:18081/status" in src and "mod-hw-app-backup-verify" in src and "mod-hw-app-clean" in src and "rm -rf" not in src,
           "On-device self-test checks Core and tools without destructive operations")
-    check("/var/jb/basebin/launchctl" in src and "system/com.idevelab.core.alpha11" in src,
+    check('"$JBROOT/basebin/launchctl"' in src and "system/com.idevelab.core.alpha11" in src,
           "On-device self-test locates the Dopamine rootless launchctl binary")
     check("http://127.0.0.1:18081/backups" in src and '"backups":' in src and
           "Backup directory is root-owned and mobile-group traversable (0750)" in src and "Archive is root:mobile read-only (0640)" in src and "Manifest is root:mobile read-only (0640)" in src and
