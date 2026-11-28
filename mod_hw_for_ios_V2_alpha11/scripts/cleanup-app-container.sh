@@ -237,5 +237,4 @@ echo "自动备份：$ARCHIVE_NAME"
 echo "回滚快照：$SNAPSHOT"
 echo "Keychain 状态：$KEYCHAIN_STATUS"
 if [ "$KEYCHAIN_STATUS" = '已排队' ]; then echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'; else echo "Keychain 说明：$KEYCHAIN_DETAIL；App 本地数据清理不受影响。"; fi
-echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'
 echo 'App Groups、共享容器、系统数据库、通知/云端记录或服务端数据不在清理范围内。'
