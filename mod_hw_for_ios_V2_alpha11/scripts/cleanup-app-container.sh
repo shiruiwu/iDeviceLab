@@ -132,50 +132,80 @@ CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.
 REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" || fail '清理结果目录检查失败；已触发自动回滚。'
 [ -z "$REMAINING" ] || fail '清理后仍有未删除项目；已触发自动回滚。'
 
-# Register only this selected app in the existing Substrate bundle allowlist.
-# This makes the cleanup Hook load in this app without switching the tweak to global injection.
+# App-container cleanup is the primary operation. Keychain cleanup is an optional
+# follow-up: failure here must never roll back already-cleaned app data.
+KEYCHAIN_STATUS='未排队'
+KEYCHAIN_DETAIL=''
 TWEAK_FILTER="$JBROOT/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
-[ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] || fail '找不到安全的 Hook 注入白名单；未执行清理。'
-[ "$(/usr/bin/stat -f '%u' "$TWEAK_FILTER" 2>/dev/null || echo invalid)" = 0 ] || fail 'Hook 注入白名单不是 root 所有；未执行清理。'
-FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$.hook-filter.plist"
-cp -p "$TWEAK_FILTER" "$FILTER_BACKUP" || fail '无法备份 Hook 注入白名单；未执行清理。'
-/usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || fail 'Hook 注入白名单格式无效；未执行清理。'
-FILTER_INDEX=0
-FILTER_FOUND=0
-while [ "$FILTER_INDEX" -lt 512 ]; do
-  FILTER_VALUE="$(/usr/bin/plutil -extract "Filter.Bundles.$FILTER_INDEX" raw -o - "$TWEAK_FILTER" 2>/dev/null || true)"
-  [ -n "$FILTER_VALUE" ] || break
-  if [ "$FILTER_VALUE" = "$BUNDLE_ID" ]; then FILTER_FOUND=1; break; fi
-  FILTER_INDEX=$((FILTER_INDEX + 1))
-done
-if [ "$FILTER_FOUND" -eq 0 ]; then
-  [ "$FILTER_INDEX" -lt 512 ] || fail 'Hook 注入白名单条目过多；未执行清理。'
-  /usr/bin/plutil -insert "Filter.Bundles.$FILTER_INDEX" -string "$BUNDLE_ID" "$TWEAK_FILTER" || fail '无法注册目标 App 的 Hook 注入范围；未执行清理。'
-  /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || {
-    cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"
-    fail '目标 App Hook 注入白名单校验失败；已恢复原配置。'
-  }
-fi
+FILTER_BACKUP=''
+FILTER_CHANGED=0
+REQUEST_TMP=''
+queue_keychain_fail() {
+  KEYCHAIN_DETAIL="$1"
+  if [ -n "${REQUEST_TMP:-}" ]; then rm -f "$REQUEST_TMP" || true; fi
+  if [ "$FILTER_CHANGED" -eq 1 ] && [ -n "${FILTER_BACKUP:-}" ] && [ -f "$FILTER_BACKUP" ]; then
+    if cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"; then
+      rm -f "$FILTER_BACKUP" || true
+    else
+      KEYCHAIN_DETAIL="$KEYCHAIN_DETAIL；Hook 白名单恢复失败，原始备份保留：$FILTER_BACKUP"
+    fi
+  elif [ -n "${FILTER_BACKUP:-}" ]; then
+    rm -f "$FILTER_BACKUP" || true
+  fi
+  return 1
+}
+queue_keychain_cleanup() {
+  [ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] ||
+    { queue_keychain_fail 'Hook 注入白名单不存在或不安全'; return 1; }
+  [ "$(/usr/bin/stat -f '%u' "$TWEAK_FILTER" 2>/dev/null || echo invalid)" = 0 ] ||
+    { queue_keychain_fail 'Hook 注入白名单不是 root 所有'; return 1; }
+  /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null ||
+    { queue_keychain_fail 'Hook 注入白名单格式无效'; return 1; }
+  FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$.hook-filter.plist"
+  cp -p "$TWEAK_FILTER" "$FILTER_BACKUP" ||
+    { queue_keychain_fail '无法备份 Hook 注入白名单'; return 1; }
+  FILTER_INDEX=0
+  FILTER_FOUND=0
+  while [ "$FILTER_INDEX" -lt 512 ]; do
+    FILTER_VALUE="$(/usr/bin/plutil -extract "Filter.Bundles.$FILTER_INDEX" raw -o - "$TWEAK_FILTER" 2>/dev/null || true)"
+    [ -n "$FILTER_VALUE" ] || break
+    if [ "$FILTER_VALUE" = "$BUNDLE_ID" ]; then FILTER_FOUND=1; break; fi
+    FILTER_INDEX=$((FILTER_INDEX + 1))
+  done
+  if [ "$FILTER_FOUND" -eq 0 ]; then
+    [ "$FILTER_INDEX" -lt 512 ] ||
+      { queue_keychain_fail 'Hook 注入白名单条目过多'; return 1; }
+    FILTER_CHANGED=1
+    /usr/bin/plutil -insert "Filter.Bundles.$FILTER_INDEX" -string "$BUNDLE_ID" "$TWEAK_FILTER" ||
+      { queue_keychain_fail '无法注册目标 App 的 Hook 注入范围'; return 1; }
+    /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null ||
+      { queue_keychain_fail '目标 App Hook 注入白名单校验失败'; return 1; }
+  fi
 
-# Queue Keychain cleanup for execution inside the target app process. This is
-# deliberately limited to the app's private application-identifier access group;
-# shared groups and iCloud-synchronizable items are excluded.
-[ ! -L "$MATCH/Library" ] || fail 'Library 目录是符号链接；已触发自动回滚。'
-mkdir -p "$MATCH/Library" || fail '无法创建 Library 目录；已触发自动回滚。'
-CACHE_DIR="$MATCH/Library/Caches"
-mkdir -p "$CACHE_DIR" || fail '无法创建目标 App 的 Keychain 清理任务目录；已触发自动回滚。'
-[ -d "$MATCH/Library" ] && [ ! -L "$MATCH/Library" ] || fail 'Library 目录不安全；已触发自动回滚。'
-[ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] || fail 'Caches 目录不安全；已触发自动回滚。'
-chown mobile:mobile "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录权限；已触发自动回滚。'
-chmod 0700 "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录模式；已触发自动回滚。'
-REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-[ "${#REQUEST_ID}" -eq 32 ] || fail '无法生成 Keychain 清理任务编号；已触发自动回滚。'
-REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
-RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"
-REQUEST_TMP="$REQUEST_PATH.tmp.$REQUEST_ID"
-rm -f "$REQUEST_PATH" "$RESULT_PATH" "$REQUEST_TMP"
-umask 077
-cat > "$REQUEST_TMP" <<EOF
+  [ ! -L "$MATCH/Library" ] ||
+    { queue_keychain_fail '目标 App 的 Library 是符号链接'; return 1; }
+  mkdir -p "$MATCH/Library" ||
+    { queue_keychain_fail '无法创建目标 App 的 Library 目录'; return 1; }
+  CACHE_DIR="$MATCH/Library/Caches"
+  mkdir -p "$CACHE_DIR" ||
+    { queue_keychain_fail '无法创建 Keychain 清理任务目录'; return 1; }
+  [ -d "$MATCH/Library" ] && [ ! -L "$MATCH/Library" ] &&
+    [ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] ||
+    { queue_keychain_fail 'Keychain 任务目录类型不安全'; return 1; }
+  chown mobile:mobile "$MATCH/Library" "$CACHE_DIR" &&
+    chmod 0700 "$MATCH/Library" "$CACHE_DIR" ||
+    { queue_keychain_fail '无法设置 Keychain 任务目录权限'; return 1; }
+
+  REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  [ "${#REQUEST_ID}" -eq 32 ] ||
+    { queue_keychain_fail '无法生成 Keychain 清理任务编号'; return 1; }
+  REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
+  RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"
+  REQUEST_TMP="$REQUEST_PATH.tmp.$REQUEST_ID"
+  rm -f "$REQUEST_PATH" "$RESULT_PATH" "$REQUEST_TMP" ||
+    { queue_keychain_fail '无法清理旧的 Keychain 任务文件'; return 1; }
+  umask 077
+  if ! cat > "$REQUEST_TMP" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -183,14 +213,29 @@ cat > "$REQUEST_TMP" <<EOF
 <key>requestID</key><string>$REQUEST_ID</string>
 </dict></plist>
 EOF
-chown mobile:mobile "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务所有者；已触发自动回滚。'
-chmod 0600 "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务权限；已触发自动回滚。'
-mv "$REQUEST_TMP" "$REQUEST_PATH" || fail '无法发布 Keychain 清理任务；已触发自动回滚。'
+  then
+    queue_keychain_fail '写入 Keychain 清理任务失败'
+    return 1
+  fi
+  chown mobile:mobile "$REQUEST_TMP" &&
+    chmod 0600 "$REQUEST_TMP" &&
+    mv "$REQUEST_TMP" "$REQUEST_PATH" ||
+    { queue_keychain_fail '发布 Keychain 清理任务失败'; return 1; }
+  KEYCHAIN_DETAIL='目标 App 私有 Keychain 清理任务已排队；首次打开目标 App 后执行。'
+  return 0
+}
+
+if queue_keychain_cleanup; then
+  KEYCHAIN_STATUS='已排队'
+else
+  KEYCHAIN_STATUS="未排队：$KEYCHAIN_DETAIL"
+fi
 
 SUCCESS=1
 echo "App 本地数据容器清理完成：$BUNDLE_ID"
 echo "自动备份：$ARCHIVE_NAME"
 echo "回滚快照：$SNAPSHOT"
-echo 'Keychain 私有访问组清理任务已排队：首次打开目标 App 后执行；管理器可读取逐类结果。'
+echo "Keychain 状态：$KEYCHAIN_STATUS"
+if [ "$KEYCHAIN_STATUS" = '已排队' ]; then echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'; else echo "Keychain 说明：$KEYCHAIN_DETAIL；App 本地数据清理不受影响。"; fi
 echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'
 echo 'App Groups、共享容器、系统数据库、通知/云端记录或服务端数据不在清理范围内。'

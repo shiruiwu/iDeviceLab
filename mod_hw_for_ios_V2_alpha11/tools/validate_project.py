@@ -536,10 +536,19 @@ if app_cleanup.is_file():
           "App cleanup queues private Keychain cleanup and leaves App Groups untouched")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
+    check("queue_keychain_cleanup" in src and "if queue_keychain_cleanup; then" in src and
+          "Keychain 状态：$KEYCHAIN_STATUS" in src and "App 本地数据清理不受影响" in src,
+          "Keychain queuing is optional and cannot roll back successful app-container cleanup")
     check(src.index("fail()") < src.index("JBROOT=") and
           'FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$.hook-filter.plist"' in src and
           'cp -p "$FILTER_BACKUP" "$TWEAK_FILTER"' in src,
           "App cleanup defines failure handling before path checks and keeps a uniquely named Hook-filter rollback copy")
+manager_source = ROOT / "manager/ModHWManager/ModHWManagerApp.swift"
+if manager_source.is_file():
+    manager_text = manager_source.read_text()
+    check("钥匙串清理任务已排队。请打开目标 App 一次" not in manager_text,
+          "Manager displays the cleanup script's actual Keychain status instead of assuming it was queued")
+
 if app_restore.is_file():
     src = app_restore.read_text()
     check('chown root:mobile "$BACKUP_ROOT"' in src and 'chmod 0750 "$BACKUP_ROOT"' in src,

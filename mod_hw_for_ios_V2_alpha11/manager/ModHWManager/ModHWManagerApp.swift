@@ -1257,9 +1257,6 @@ struct ContentView: View {
                 }
                 let detail = detailParts.joined(separator: "\n")
                 maintenanceResult = result.ok ? detail : "操作失败：\n\(detail)"
-                if action == "clean" && result.ok {
-                    maintenanceResult += "\n\n钥匙串清理任务已排队。请打开目标 App 一次，返回管理器后点击“检查 Keychain 清理结果”。"
-                }
                 recordOperation(action, target: bundleID.isEmpty ? archive : bundleID, success: result.ok, detail: detail)
                 if result.ok && ["backup", "restore", "clean"].contains(action) {
                     fetchBackups()
