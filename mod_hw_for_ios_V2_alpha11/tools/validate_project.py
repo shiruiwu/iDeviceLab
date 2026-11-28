@@ -125,7 +125,7 @@ check("PreferenceBooleanIsTrue" in gestalt_source and "a == NULL" in gestalt_sou
       "Malformed plist booleans and invalid UDID bytes are rejected before use")
 check("branchInstruction & 0xFC000000" in gestalt_source and
       "internalAddress" in gestalt_source and
-      "Unsupported MGCopyAnswer thunk" in gestalt_source and
+      "MGCopyAnswer exported entry hook" in gestalt_source and
       "MGSymbolReadable" in gestalt_source and "MGSymbolCallable" in gestalt_source and
       "ptrauth_strip" in gestalt_source and "ptrauth_sign_unauthenticated" in gestalt_source and
       "mg_copy_answer_addr + 8" not in gestalt_source,
@@ -423,7 +423,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.4~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.5~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

@@ -535,7 +535,7 @@ static CFTypeRef (*HookNextMGCopyAnswer)(CFTypeRef prop,uint32_t *outTypeCode);
 static CFTypeRef (*HookMGCopyAnswer)(CFTypeRef prop);
 static CFTypeRef ChooseCallHookedMGCopyAnswer(CFTypeRef prop,uint32_t *outTypeCode,bool is_show){
   CFTypeRef result = nil;
-  if (IsArm64()) {
+  if (HookNextMGCopyAnswer != NULL) {
     result = HookNextMGCopyAnswer(prop,outTypeCode);
     if (is_show) {
       NSLog(@"hook_FN_MGCopyAnswer_prop_arm64:%@---value:%@",
@@ -546,7 +546,7 @@ static CFTypeRef ChooseCallHookedMGCopyAnswer(CFTypeRef prop,uint32_t *outTypeCo
       }
     }
   }
-  else{
+  else if (HookMGCopyAnswer != NULL) {
     result = HookMGCopyAnswer(prop);
     if (is_show) {
       NSLog(@"hook_FN_MGCopyAnswer_prop_armv7:%@---value:%@",
@@ -582,12 +582,13 @@ static CFTypeRef DeviceDataFilter(CFTypeRef prop,uint32_t *outTypeCode){
       return return_value;
     }
   }
-  if (strcmp(object_getClassName(return_value), object_getClassName(CFBridgingRetain(aaaaa))) != 0){
+  if (CFGetTypeID(return_value) != CFGetTypeID((__bridge CFTypeRef)aaaaa)){
     // NSLog(@"hook_key_except:%@=%@:%s=%s",prop, return_value, object_getClassName(return_value), object_getClassName(aaaaa));
     return return_value;
   }
   // NSLog(@"hook_key_to:%@=%@:%@", prop, return_value, aaaaa);
   // NSLog(@"hook_key_to:%@=%@:%s=%s", prop, return_value, object_getClassName(return_value), object_getClassName(CFBridgingRetain(aaaaa)));
+  CFRelease(return_value);
   return CFBridgingRetain(aaaaa);
 }
 static CFTypeRef FN_NextMGCopyAnswer(CFTypeRef prop, uint32_t *outTypeCode){
@@ -639,8 +640,12 @@ static void MGCopyAnswerHookImpl(const void* mg_copy_answer_addr){
     memcpy(&branchInstruction, readableEntry + 4, sizeof(branchInstruction));
     if (firstInstruction != 0xD2800001 ||
         (branchInstruction & 0xFC000000) != 0x14000000) {
-      NSLog(@"[mod_hw] Unsupported MGCopyAnswer thunk: first=0x%08x branch=0x%08x; skipping unsafe hook.",
-            firstInstruction, branchInstruction);
+      // A newer MobileGestalt may expose a different entry sequence. Hook
+      // the exported function itself when the known internal thunk is absent.
+      CallMSHookFunction((void *)mg_copy_answer_addr, (void *)FN_MGCopyAnswer, (void **)&HookMGCopyAnswer);
+      gModHWMGCopyAnswerInstalled = (HookMGCopyAnswer != NULL);
+      NSLog(@"[mod_hw] MGCopyAnswer exported entry hook %@ (first=0x%08x branch=0x%08x).",
+            gModHWMGCopyAnswerInstalled ? @"installed" : @"failed", firstInstruction, branchInstruction);
       return;
     }
     int64_t immediate26 = (int64_t)(branchInstruction & 0x03FFFFFF);
