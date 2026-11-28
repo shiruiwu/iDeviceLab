@@ -69,6 +69,10 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
                 values[key] = value.trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
+        if let hardware = Self.hardwareByModel[deviceModel] {
+            values["ProductType"] = hardware.product
+            values["HWModelStr"] = hardware.board
+        }
         if let uniqueDeviceIDData { values["UniqueDeviceIDData"] = uniqueDeviceIDData }
         if let wifiAddressData { values["WifiAddressData"] = wifiAddressData }
         if let bluetoothAddressData { values["BluetoothAddressData"] = bluetoothAddressData }
