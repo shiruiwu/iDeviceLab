@@ -23,6 +23,10 @@ echo "===== Alpha11 Core configure: $(date) ====="
 [ "$1" = "configure" ] || exit 0
 [ -x "$JBROOT/usr/libexec/idevelab-core" ] || { echo "ERROR: Core executable missing"; exit 1; }
 [ -x "$JBROOT/usr/bin/mod-hw-maintenance-helper" ] || { echo "ERROR: Maintenance Helper executable missing"; exit 1; }
+# Rewrite launchd executable paths to the resolved physical bootstrap path.
+plutil -replace ProgramArguments.0 -string "$JBROOT/usr/libexec/idevelab-core" "$PLIST"
+plutil -replace ProgramArguments.0 -string "$JBROOT/usr/bin/mod-hw-maintenance-helper" "$HELPER_PLIST"
+plutil -lint "$PLIST" "$HELPER_PLIST" >/dev/null
 
 # Prefer the jailbreak bootstrap's launchctl. The stock path can exist on
 # rootless devices while not being the launchctl instance used by the bootstrap.

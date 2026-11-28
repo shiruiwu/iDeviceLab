@@ -31,6 +31,7 @@ check 'Rootless jailbreak path exists' test -d "$JBROOT"
 check 'Alpha11 Core executable installed' test -x "$JBROOT/usr/libexec/idevelab-core"
 check 'Alpha11 Core LaunchDaemon plist exists' test -f "$JBROOT/Library/LaunchDaemons/com.idevelab.core.alpha11.plist"
 check 'Alpha11 Core LaunchDaemon plist is valid' plutil -lint "$JBROOT/Library/LaunchDaemons/com.idevelab.core.alpha11.plist"
+check 'Core launchd executable points to resolved bootstrap' test "$(plutil -extract ProgramArguments.0 raw -o - "$JBROOT/Library/LaunchDaemons/com.idevelab.core.alpha11.plist" 2>/dev/null)" = "$JBROOT/usr/libexec/idevelab-core"
 check 'Root maintenance helper executable installed' test -x "$JBROOT/usr/bin/mod-hw-maintenance-helper"
 check 'Manager pairing utility installed' test -x $JBROOT/usr/bin/mod-hw-manager-pair
 check 'Maintenance Helper LaunchDaemon plist exists' test -f "$JBROOT/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist"
