@@ -498,12 +498,17 @@ if hook_filter.is_file():
     check("com.apple.UIKit" in filter_bundles and "com.apple.AuthKit" in filter_bundles,
           "Substrate injection filter retains the original system targets")
 
-if core_source.is_file():
-    core_text = core_source.read_text()
-    clean_branch = core_text.split('} else if ([action isEqualToString:@"clean"]) {', 1)[1].split('} else if', 1)[0]
-    check("AddBundleToSubstrateFilter" not in clean_branch and
-          'path = JailbreakPath(@"usr/bin/mod-hw-app-clean")' in clean_branch,
-          "Clean dispatch does not modify the Hook filter before the cleanup script has verified a backup")
+maintenance_helper_source = ROOT / "core/maintenance_helper.m"
+if maintenance_helper_source.is_file():
+    helper_text = maintenance_helper_source.read_text()
+    clean_marker = '} else if ([action isEqualToString:@"clean"]) {'
+    if clean_marker in helper_text:
+        clean_branch = helper_text.split(clean_marker, 1)[1].split('} else if', 1)[0]
+        check("AddBundleToSubstrateFilter" not in clean_branch and
+              'path = JailbreakPath(@"usr/bin/mod-hw-app-clean")' in clean_branch,
+              "Clean dispatch does not modify the Hook filter before the cleanup script has verified a backup")
+    else:
+        check(False, "Clean dispatch branch exists in the maintenance helper")
 
 if app_cleanup.is_file():
     src = app_cleanup.read_text()
