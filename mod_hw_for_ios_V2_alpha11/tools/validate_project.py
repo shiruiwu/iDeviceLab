@@ -500,6 +500,11 @@ if hook_filter.is_file():
 
 if app_cleanup.is_file():
     src = app_cleanup.read_text()
+    hook_source = (ROOT / "src/captain_hook/hook.mm").read_text()
+    check("SecItemDelete" in hook_source and "kSecAttrAccessGroup" in hook_source and "kSecAttrSynchronizable" in hook_source and "SecTaskCopyValueForEntitlement" in hook_source,
+          "Injected target-app Hook deletes only its private non-synchronizable Keychain access group")
+    check("ModHWScheduleQueuedKeychainCleanup" in hook_source and ".modhw-keychain-clean.request.plist" in hook_source and ".modhw-keychain-clean.result.plist" in hook_source,
+          "Hook consumes queued Keychain requests and writes per-class results")
     check("mod-hw-app-backup" in src and "mod-hw-app-backup-verify" in src and "cleanup-snapshots" in src and "--confirm" in src and "tar -tvzf" in src,
           "App cleanup creates and verifies a backup and rollback snapshot before clearing data")
     check('if killall -0 "$EXECUTABLE"' in src and '[ "$KILLALL_STATUS" -eq 1 ]' in src,
@@ -516,7 +521,7 @@ if app_cleanup.is_file():
           'chmod 0700 "$SNAPSHOT_ROOT"' in src,
           "App cleanup rejects symlinked or non-root-owned snapshot storage")
     check("Keychain" in src and "App Groups" in src,
-          "App cleanup documents Keychain and App Groups as excluded")
+          "App cleanup queues private Keychain cleanup and leaves App Groups untouched")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
 if app_restore.is_file():

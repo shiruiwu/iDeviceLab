@@ -1,6 +1,6 @@
 #!/var/jb/bin/sh
 # Clear one installed app's local data container after making a verified backup.
-# Keychain, App Groups, shared containers and server-side data are not touched.
+# Queues private, non-synchronizable Keychain cleanup for the next target-app launch. App Groups and server-side data are not touched.
 set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
@@ -157,6 +157,6 @@ SUCCESS=1
 echo "App 本地数据容器清理完成：$BUNDLE_ID"
 echo "自动备份：$ARCHIVE_NAME"
 echo "回滚快照：$SNAPSHOT"
-echo 'Keychain 清理任务已排队：首次打开目标 App 后执行。'
+echo 'Keychain 私有访问组清理任务已排队：首次打开目标 App 后执行；管理器可读取逐类结果。'
 echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'
 echo 'App Groups、共享容器、系统数据库、通知/云端记录或服务端数据不在清理范围内。'
