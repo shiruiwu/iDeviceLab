@@ -335,7 +335,8 @@ struct ProfileManagerView: View {
             if let boundProfile = store.profiles.first(where: { $0.id == app.profileID }) {
                 DisclosureGroup("查看绑定的配置") {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("设备型号：\(boundProfile.deviceModel)")
+                        Text("所选机型：\(boundProfile.deviceModel)")
+                        Text("配置中的产品型号：\(boundProfile.productType ?? "未填写")")
                         Text("测试系统：iOS \(boundProfile.iosVersion)")
                         Text("语言 / 地区：\(boundProfile.language) / \(boundProfile.region)")
                         Text("时区：\(boundProfile.timeZone)")
@@ -645,6 +646,10 @@ private var header: some View {
 
     private func applyPendingProfile() {
         guard let profile = pendingApplyProfile, let bundleID = pendingApplyBundleID else { return }
+        if profile.deviceModel != "iPhone 12", profile.productType?.trimmingCharacters(in: .whitespacesAndNewlines) == "iPhone13,2" {
+            alertMessage = "所选机型为\(profile.deviceModel)，配置中的产品型号仍为 iPhone 12。请先核对配置。"
+            return
+        }
         guard profile.isHookConfigurationReady else {
             alertMessage = "UniqueDeviceID 必须是 40 位十六进制字符串。"
             onOperation?("Hook 配置应用", false, alertMessage ?? "")
