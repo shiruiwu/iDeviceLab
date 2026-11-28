@@ -79,7 +79,13 @@ cleanup_on_exit() {
        diff -qr "$SNAPSHOT" "$MATCH" >/dev/null; then
       ROLLBACK_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null || true)"
       if [ "$ROLLBACK_ID" = "$BUNDLE_ID" ]; then
-        echo "自动回滚成功；快照保留：$SNAPSHOT" >&2
+        if [ -n "${TWEAK_FILTER:-}" ] && [ -f "${FILTER_BACKUP:-}" ]; then
+          cp -p "$FILTER_BACKUP" "$TWEAK_FILTER" || {
+            echo "Hook 注入白名单回滚失败；请手动恢复：$FILTER_BACKUP" >&2
+            STATUS=1
+          }
+        fi
+        echo "App 数据自动回滚成功；快照保留：$SNAPSHOT" >&2
       else
         echo "自动回滚后的容器元数据校验失败；请保留快照：$SNAPSHOT" >&2
         STATUS=1
@@ -131,7 +137,7 @@ REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_co
 TWEAK_FILTER="$JBROOT/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist"
 [ -f "$TWEAK_FILTER" ] && [ ! -L "$TWEAK_FILTER" ] || fail '找不到安全的 Hook 注入白名单；未执行清理。'
 [ "$(/usr/bin/stat -f '%u' "$TWEAK_FILTER" 2>/dev/null || echo invalid)" = 0 ] || fail 'Hook 注入白名单不是 root 所有；未执行清理。'
-FILTER_BACKUP="$SNAPSHOT/mod_hw_for_ios.plist"
+FILTER_BACKUP="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$.hook-filter.plist"
 cp -p "$TWEAK_FILTER" "$FILTER_BACKUP" || fail '无法备份 Hook 注入白名单；未执行清理。'
 /usr/bin/plutil -lint "$TWEAK_FILTER" >/dev/null || fail 'Hook 注入白名单格式无效；未执行清理。'
 FILTER_INDEX=0
