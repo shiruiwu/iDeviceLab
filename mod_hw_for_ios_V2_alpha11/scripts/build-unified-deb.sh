@@ -40,7 +40,7 @@ assert_package_field "$DIAGNOSTICS_PACKAGE" Package com.modhw.ios.diagnostics
 assert_package_field "$DIAGNOSTICS_PACKAGE" Version '2.0.0~final6'
 assert_package_field "$DIAGNOSTICS_PACKAGE" Architecture iphoneos-arm64
 assert_package_field "$CORE_PACKAGE" Package com.idevelab.core.alpha11
-assert_package_field "$CORE_PACKAGE" Version '0.3.12~alpha11'
+assert_package_field "$CORE_PACKAGE" Version '0.3.13~alpha11'
 assert_package_field "$CORE_PACKAGE" Architecture iphoneos-arm64
 
 rm -rf "$WORK"
@@ -123,7 +123,7 @@ grep -Fq 'com.idevelab.core-readiness' "$PKG/DEBIAN/postinst" || {
 cat > "$PKG/DEBIAN/control" <<'EOF'
 Package: com.idevelab.fullsuite.alpha11
 Name: mod_hw_for_ios V2 + iDeviceLab Alpha11 Full Suite
-Version: 2.0.9~alpha11
+Version: 2.0.10~alpha11
 Architecture: iphoneos-arm64
 Description: Unified Rootless package containing the original mod_hw Hook, configuration and app-container maintenance tools, read-only Core, and authenticated Manager Root Helper.
 Maintainer: iDeviceLab contributors
@@ -137,7 +137,7 @@ EOF
 FULL_PACKAGE="$OUT/mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb"
 dpkg-deb --build --root-owner-group "$PKG" "$FULL_PACKAGE"
 assert_package_field "$FULL_PACKAGE" Package com.idevelab.fullsuite.alpha11
-assert_package_field "$FULL_PACKAGE" Version '2.0.9~alpha11'
+assert_package_field "$FULL_PACKAGE" Version '2.0.10~alpha11'
 assert_package_field "$FULL_PACKAGE" Architecture iphoneos-arm64
 assert_package_field "$FULL_PACKAGE" Depends 'firmware (>= 15.0), mobilesubstrate, coreutils'
 assert_package_field "$FULL_PACKAGE" Replaces 'com.modhw.ios, com.modhw.ios.diagnostics, com.idevelab.core.alpha11'
@@ -145,6 +145,14 @@ assert_package_field "$FULL_PACKAGE" Conflicts 'com.modhw.ios, com.modhw.ios.dia
 VERIFY_PACKAGE="$WORK/verify-full-package"
 mkdir -p "$VERIFY_PACKAGE"
 dpkg-deb -x "$FULL_PACKAGE" "$VERIFY_PACKAGE"
+grep -a -Fq '/hook-model' "$VERIFY_PACKAGE/var/jb/usr/libexec/idevelab-core" || {
+  echo "Full Suite Core is missing the model-only Hook configuration endpoint." >&2
+  exit 6
+}
+grep -a -Fq '/hook-model?bundleID=' "$VERIFY_PACKAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.dylib" || {
+  echo "Full Suite Hook does not request model configuration from Core." >&2
+  exit 6
+}
 python3 - "$VERIFY_PACKAGE/var/jb/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.plist" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], "rb") as stream:

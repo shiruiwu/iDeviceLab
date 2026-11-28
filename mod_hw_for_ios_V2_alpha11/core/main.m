@@ -420,6 +420,52 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     return @{ @"ok": @YES, @"action": @"hook-report", @"bundleIdentifier": bundleID };
 }
 
+static NSDictionary *ReadSafeModelProfile(NSString *path, BOOL requireRootOwnership, gid_t mobileGID) {
+    struct stat metadata;
+    if (lstat(path.fileSystemRepresentation, &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+        (metadata.st_mode & 0777) != 0640 || metadata.st_gid != mobileGID ||
+        (requireRootOwnership ? metadata.st_uid != 0 : (metadata.st_uid != 0 && metadata.st_uid != getuid()))) return nil;
+    NSDictionary *profile = [NSDictionary dictionaryWithContentsOfFile:path];
+    if (![profile isKindOfClass:NSDictionary.class]) return nil;
+    NSString *productType = profile[@"ProductType"];
+    NSString *modelString = profile[@"HWModelStr"];
+    NSCharacterSet *invalidProduct = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,."] invertedSet];
+    NSCharacterSet *invalidModel = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"] invertedSet];
+    if (![productType isKindOfClass:NSString.class] || productType.length == 0 || productType.length > 32 ||
+        [productType rangeOfCharacterFromSet:invalidProduct].location != NSNotFound ||
+        ![modelString isKindOfClass:NSString.class] || modelString.length == 0 || modelString.length > 32 ||
+        [modelString rangeOfCharacterFromSet:invalidModel].location != NSNotFound) return nil;
+    return @{ @"ProductType": productType, @"HWModelStr": modelString };
+}
+
+static NSDictionary *HookModelConfiguration(NSString *target) {
+    NSURLComponents *components = [NSURLComponents componentsWithString:[@"http://127.0.0.1" stringByAppendingString:target]];
+    NSString *bundleID = HookReportValue(components, @"bundleID");
+    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
+    if (![bundleID isKindOfClass:NSString.class] || bundleID.length < 3 || bundleID.length > 255 ||
+        [bundleID hasPrefix:@"."] || [bundleID hasSuffix:@"."] || [bundleID containsString:@".."] ||
+        ![bundleID containsString:@"."] || [bundleID rangeOfCharacterFromSet:invalid].location != NSNotFound)
+        return @{ @"ok": @NO, @"error": @"Bundle ID 格式无效。" };
+
+    struct passwd *mobile = getpwnam("mobile");
+    if (!mobile) return @{ @"ok": @NO, @"error": @"无法定位 mobile 用户。" };
+    NSString *root = @"/var/mobile/Library/Preferences/com.modhw.ios.profiles";
+    NSString *profilePath = [[root stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"];
+    struct stat directoryStat;
+    if (lstat(root.fileSystemRepresentation, &directoryStat) == 0 && S_ISDIR(directoryStat.st_mode) &&
+        directoryStat.st_uid == 0 && directoryStat.st_gid == mobile->pw_gid &&
+        (directoryStat.st_mode & 0777) == 0750) {
+        NSDictionary *profile = ReadSafeModelProfile(profilePath, YES, mobile->pw_gid);
+        if (profile) return @{ @"ok": @YES, @"source": @"per-app", @"profile": profile };
+    }
+
+    NSDictionary *global = ReadSafeModelProfile(@"/var/mobile/Library/Preferences/com.modhw.ios.devices.plist", YES, mobile->pw_gid);
+    if (global) return @{ @"ok": @YES, @"source": @"global", @"profile": global };
+    NSDictionary *legacy = ReadSafeModelProfile(@"/tmp/devices.plist", NO, mobile->pw_gid);
+    if (legacy) return @{ @"ok": @YES, @"source": @"legacy", @"profile": legacy };
+    return @{ @"ok": @NO, @"error": @"没有找到该 App 的有效机型配置。" };
+}
+
 static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString *bridgeToken) {
     NSString *path = [[target componentsSeparatedByString:@"?"] firstObject] ?: @"/";
     if ([path isEqualToString:@"/maintenance"] && [method isEqualToString:@"GET"]) {
@@ -447,11 +493,13 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
     }
     if ([path isEqualToString:@"/hook-report"] && [method isEqualToString:@"GET"])
         return StoreHookRuntimeReport(target);
+    if ([path isEqualToString:@"/hook-model"] && [method isEqualToString:@"GET"])
+        return HookModelConfiguration(target);
     if (![method isEqualToString:@"GET"]) {
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.12-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.13-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -486,7 +534,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.12-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.13-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }
@@ -537,6 +585,7 @@ int main(void) {
                                      [path isEqualToString:@"/profiles"] ||
                                      [path isEqualToString:@"/backups"];
                         known = known || [path isEqualToString:@"/hook-report"];
+                        known = known || [path isEqualToString:@"/hook-model"];
                         NSString *bridgeToken = HTTPHeaderValue(lines, @"X-iDeviceLab-Manager-Token");
                         NSDictionary *result = ProcessRequest(method, target, bridgeToken);
                         int status = ![method isEqualToString:@"GET"] ? 405 : (known ? 200 : 404);

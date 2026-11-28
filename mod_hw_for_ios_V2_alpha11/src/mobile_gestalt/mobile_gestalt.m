@@ -245,6 +245,71 @@ static void Show(NSString* title,NSString* msg){
   [alert show];
   [alert release];
 }
+
+static NSDictionary *FetchHookModelFromCore(NSString *bundleID, NSString **source) {
+  if (![bundleID isKindOfClass:NSString.class] || bundleID.length == 0 || bundleID.length > 255) return nil;
+  NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
+  if ([bundleID rangeOfCharacterFromSet:invalid].location != NSNotFound ||
+      [bundleID hasPrefix:@"."] || [bundleID containsString:@".."] || [bundleID hasSuffix:@"."]) return nil;
+
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return nil;
+  struct timeval timeout = {.tv_sec = 0, .tv_usec = 300000};
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  struct sockaddr_in address = {0};
+  address.sin_len = sizeof(address);
+  address.sin_family = AF_INET;
+  address.sin_port = htons(18081);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) { close(fd); return nil; }
+
+  NSString *request = [NSString stringWithFormat:@"GET /hook-model?bundleID=%@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", bundleID];
+  const char *bytes = request.UTF8String;
+  size_t remaining = strlen(bytes);
+  while (remaining > 0) {
+    ssize_t sent = send(fd, bytes, remaining, 0);
+    if (sent < 0 && errno == EINTR) continue;
+    if (sent <= 0) { close(fd); return nil; }
+    bytes += sent;
+    remaining -= (size_t)sent;
+  }
+
+  NSMutableData *response = [NSMutableData data];
+  uint8_t buffer[2048];
+  while (response.length < 8192) {
+    ssize_t count = recv(fd, buffer, sizeof(buffer), 0);
+    if (count < 0 && errno == EINTR) continue;
+    if (count <= 0) break;
+    [response appendBytes:buffer length:(NSUInteger)count];
+  }
+  close(fd);
+  const uint8_t *raw = response.bytes;
+  const uint8_t *separator = NULL;
+  for (NSUInteger index = 0; index + 3 < response.length; index++) {
+    if (raw[index] == '\r' && raw[index + 1] == '\n' && raw[index + 2] == '\r' && raw[index + 3] == '\n') {
+      separator = raw + index + 4;
+      break;
+    }
+  }
+  if (!separator) return nil;
+  NSUInteger headerLength = (NSUInteger)(separator - raw);
+  NSData *header = [NSData dataWithBytes:raw length:headerLength];
+  NSString *headerText = [[NSString alloc] initWithData:header encoding:NSASCIIStringEncoding];
+  if (![headerText hasPrefix:@"HTTP/1.1 200 "]) return nil;
+  NSData *body = [NSData dataWithBytes:separator length:response.length - headerLength];
+  NSDictionary *object = [NSJSONSerialization JSONObjectWithData:body options:0 error:nil];
+  NSDictionary *profile = [object isKindOfClass:NSDictionary.class] ? object[@"profile"] : nil;
+  NSString *productType = [profile isKindOfClass:NSDictionary.class] ? profile[@"ProductType"] : nil;
+  NSString *modelString = [profile isKindOfClass:NSDictionary.class] ? profile[@"HWModelStr"] : nil;
+  NSString *profileSource = [object isKindOfClass:NSDictionary.class] ? object[@"source"] : nil;
+  if (![object[@"ok"] boolValue] || ![productType isKindOfClass:NSString.class] || productType.length == 0 ||
+      ![modelString isKindOfClass:NSString.class] || modelString.length == 0 ||
+      ![@[@"per-app", @"global", @"legacy"] containsObject:profileSource]) return nil;
+  if (source) *source = profileSource;
+  return @{ @"ProductType": productType, @"HWModelStr": modelString };
+}
+
 void initPrefFile(){
   // Primary Rootless preference path shared with the manager and package layout.
   static NSString* kPref = @"/var/mobile/Library/Preferences/com.modhw.ios.devices.plist";
@@ -331,8 +396,24 @@ void initPrefFile(){
     }
     break;
   }
-  gModHWConfigLoaded = (cf_device != nil && cf_device.count > 0 &&
-                        [cf_device[@"UniqueDeviceID"] isKindOfClass:NSString.class]);
+  BOOL hasUniqueDeviceID = [cf_device[@"UniqueDeviceID"] isKindOfClass:NSString.class];
+  BOOL hasModelProfile = [cf_device[@"ProductType"] isKindOfClass:NSString.class] &&
+                         [cf_device[@"HWModelStr"] isKindOfClass:NSString.class];
+  gModHWConfigLoaded = (cf_device != nil && cf_device.count > 0 && (hasUniqueDeviceID || hasModelProfile));
+  // The target app sandbox may hide the shared Preferences directory even
+  // though the privileged helper successfully wrote the per-app profile.
+  // Ask Core for only the two non-sensitive model fields in that case.
+  if ([gModHWConfigSource isEqualToString:@"legacy"] || !hasModelProfile) {
+    NSString *coreSource = nil;
+    NSDictionary *modelProfile = FetchHookModelFromCore(bundleID, &coreSource);
+    if (modelProfile) {
+      [cf_device addEntriesFromDictionary:modelProfile];
+      gModHWConfigSource = coreSource ?: @"per-app";
+      hasModelProfile = YES;
+      gModHWConfigLoaded = YES;
+      NSLog(@"[mod_hw] Loaded model fields from local Core (%@).", gModHWConfigSource);
+    }
+  }
   // if (![cf_device count]) {
   //   NSLog(@"cf_device init failed.");
   // }
