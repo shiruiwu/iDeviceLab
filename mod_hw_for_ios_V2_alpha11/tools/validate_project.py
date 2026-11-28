@@ -70,6 +70,16 @@ if helper_daemon.is_file():
           "Root Helper is installed as a persistent root:wheel LaunchDaemon")
 check(helper_source.is_file() and pair_source.is_file(),
       "Root Helper and explicit Manager pairing source files exist")
+if core_source.is_file():
+    core_text = core_source.read_text()
+    check("JailbreakRootPath" in core_text and 'realpath("/var/jb", resolved)' in core_text and
+          'stringByAppendingPathComponent:@"usr/bin"' in core_text and '"/var/jb/usr/bin"' not in core_text,
+          "Core tool inventory resolves the active bootstrap instead of hardcoding the binary directory")
+if pair_source.is_file():
+    pair_text = pair_source.read_text()
+    check("JailbreakRootPath" in pair_text and 'realpath("/var/jb", resolved)' in pair_text and
+          'var/root/Library/Preferences' in pair_text and '"/var/jb/var/root/Library/Preferences' not in pair_text,
+          "Manager pairing stores its signature pin under the resolved bootstrap")
 if helper_source.is_file():
     helper_text = helper_source.read_text()
     check("LOCAL_PEERPID" in helper_text and "getpeereid" in helper_text and
