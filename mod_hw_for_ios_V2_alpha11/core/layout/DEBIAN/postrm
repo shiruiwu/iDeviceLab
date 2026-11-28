@@ -10,7 +10,7 @@ if [ -z "$LAUNCHCTL" ] && [ -n "$JBROOT" ] && [ -d "$JBROOT" ]; then
   LAUNCHCTL="$(find "$JBROOT" -name launchctl -perm -111 -print -quit 2>/dev/null || true)"
 fi
 if [ -z "$LAUNCHCTL" ] && command -v launchctl >/dev/null 2>&1; then LAUNCHCTL="$(command -v launchctl)"; fi
-if [ -n "$LAUNCHCTL" ]; then
+if [ -n "$LAUNCHCTL" ] && [ -n "$JBROOT" ]; then
   "$LAUNCHCTL" bootout system "$JBROOT/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist" >/dev/null 2>&1 || true
 fi
 rm -f /var/run/com.idevelab.maintenance.sock
