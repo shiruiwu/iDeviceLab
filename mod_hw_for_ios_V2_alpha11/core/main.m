@@ -397,7 +397,8 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         for (NSString *token in tokens) {
             NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
             if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
-                ![@[@"pass", @"fail", @"unavailable", @"not-configured", @"type-mismatch"] containsObject:parts[1]] || fieldTests[parts[0]])
+            ![@[@"pass", @"fail", @"unavailable", @"not-configured", @"type-mismatch",
+                @"no-answer", @"value-mismatch"] containsObject:parts[1]] || fieldTests[parts[0]])
                 return @{ @"ok": @NO, @"error": @"Hook 字段自检项无效。" };
             fieldTests[parts[0]] = parts[1];
         }
