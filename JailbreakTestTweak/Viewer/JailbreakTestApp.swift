@@ -53,6 +53,7 @@ final class ReportModel: ObservableObject {
 
     var isInjected: Bool { report?.events?.contains(where: { $0.kind == "module" }) ?? false }
 
+    var exportURL: URL? {
         guard let report, let data = try? JSONEncoder().encode(report) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("JailbreakTest-report.json")
         do { try data.write(to: url); return url } catch { return nil }
