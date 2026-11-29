@@ -26,6 +26,8 @@ jobs:
           cd JailbreakTestTweak
           chmod 0755 bin/jbt-report build-deb.sh layout/DEBIAN/postinst layout/DEBIAN/prerm
           bash -n build-deb.sh
+          sh -n layout/DEBIAN/postinst layout/DEBIAN/prerm
+          plutil -lint ReportServer/com.idevelab.jbt-reportd.plist
           bash build-deb.sh
           dpkg-deb --contents release/JailbreakTestTweak.deb
           mkdir -p "$GITHUB_WORKSPACE/dist"
