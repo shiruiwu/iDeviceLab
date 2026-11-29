@@ -77,8 +77,8 @@ SOCKET_META="$(/usr/bin/stat -f '%u:%g:%Lp' /var/run/com.idevelab.maintenance.so
 check 'Root helper socket is root:mobile with mode 0660' test "$SOCKET_META" = "0:$MOBILE_GID_FOR_SOCKET:660"
 if command -v curl >/dev/null 2>&1; then
   RESPONSE="$(curl --silent --show-error --fail --max-time 3 http://127.0.0.1:18081/status 2>/dev/null || true)"
-  if contains "$RESPONSE" '"version":"0.3.0-alpha11"' && contains "$RESPONSE" '"mode":"read-only"'; then
-    echo '[PASS] Manager Core loopback endpoint responds with Alpha11 read-only identity'
+  if contains "$RESPONSE" '"version":"0.3.10-alpha11"' && contains "$RESPONSE" '"mode":"sandboxed-app-group-bridge"'; then
+    echo '[PASS] Manager Core loopback endpoint responds with the Alpha11 App Group bridge identity'
     PASS=$((PASS + 1))
   else
     echo '[FAIL] Manager Core loopback endpoint did not return the expected status'
