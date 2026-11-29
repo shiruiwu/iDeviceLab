@@ -858,35 +858,35 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
 
 static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
-    NSString *containerDiagnostic = nil;
-    NSString *container = FindUniqueAppContainer(bundleID, &containerDiagnostic);
-    if (!container) return Failure([NSString stringWithFormat:@"无法读取 Keychain 清理状态。%@", containerDiagnostic ?: @"无法唯一定位目标 App 数据容器。"]);
-    NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
-    NSString *requestPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
-    NSString *resultPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.result.plist"];
-    struct stat metadata;
-    if (lstat(resultPath.fileSystemRepresentation, &metadata) == 0) {
-        if (!S_ISREG(metadata.st_mode)) return Failure(@"Keychain 清理结果文件类型不安全。");
-        NSDictionary *result = [NSDictionary dictionaryWithContentsOfFile:resultPath];
-        if (![result isKindOfClass:NSDictionary.class] ||
-            ![result[@"bundleIdentifier"] isEqualToString:bundleID]) {
-            return Failure(@"Keychain 清理结果与目标 App 不匹配。");
+    // Read the mobile-owned status mirror. Do not enumerate Data/Application:
+    // iOS may deny that directory even when the Root Helper can perform cleanup.
+    struct passwd *mobile = getpwnam("mobile");
+    NSString *sharedDirectory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
+    NSString *sharedPath = [[sharedDirectory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
+    struct stat sharedDirectoryStat, sharedStat;
+    if (mobile && lstat(sharedDirectory.fileSystemRepresentation, &sharedDirectoryStat) == 0 &&
+        S_ISDIR(sharedDirectoryStat.st_mode) && sharedDirectoryStat.st_uid == mobile->pw_uid &&
+        (sharedDirectoryStat.st_mode & 0777) == 0700 && lstat(sharedPath.fileSystemRepresentation, &sharedStat) == 0) {
+        if (!S_ISREG(sharedStat.st_mode) || sharedStat.st_uid != mobile->pw_uid || (sharedStat.st_mode & 0777) != 0600)
+            return Failure(@"Keychain 清理状态文件权限校验失败。");
+        NSDictionary *shared = [NSDictionary dictionaryWithContentsOfFile:sharedPath];
+        if (![shared isKindOfClass:NSDictionary.class] || ![shared[@"bundleIdentifier"] isEqualToString:bundleID])
+            return Failure(@"Keychain 清理状态与目标 App 不匹配。");
+        if ([shared[@"state"] isEqualToString:@"pending"])
+            return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
+                      @"output": @"Keychain 清理任务已排队，尚未收到目标 App 的完成回报。请打开目标 App 一次，再检查结果。" };
+        if ([shared[@"state"] isEqualToString:@"completed"] && [shared[@"success"] respondsToSelector:@selector(boolValue)]) {
+            BOOL success = [shared[@"success"] boolValue];
+            NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
+            NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+            formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+            formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+            NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
+            return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
+                      @"output": [NSString stringWithFormat:@"Keychain 清理%@。\n完成时间：%@\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组和 iCloud 同步项目不在范围内。", success ? @"成功" : @"失败", time] };
         }
-        BOOL success = [result[@"success"] respondsToSelector:@selector(boolValue)] &&
-                       [result[@"success"] boolValue];
-        NSString *output = [NSString stringWithFormat:@"Keychain 清理%@。\n范围：%@\n逐类结果：%@",
-                            success ? @"成功" : @"失败",
-                            result[@"scope"] ?: @"未知",
-                            result[@"items"] ?: @[]];
-        if (result[@"error"]) output = [output stringByAppendingFormat:@"\n错误：%@", result[@"error"]];
-        unlink(resultPath.fileSystemRepresentation);
-        return @{@"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status", @"output": output};
     }
-    if (lstat(requestPath.fileSystemRepresentation, &metadata) == 0 && S_ISREG(metadata.st_mode)) {
-        return @{@"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
-                 @"output": @"Keychain 清理任务仍在等待目标 App 启动。请打开目标 App 一次，再返回管理器检查结果。"};
-    }
-    return Failure(@"没有待处理或已完成的 Keychain 清理任务。请先执行一次深度清理。");
+    return Failure(@"当前没有共享状态记录。升级后先打开目标 App 一次，让仍在队列中的清理任务执行并回报，再检查结果。此提示本身不代表清理成功或失败，也不需要重做 App 数据清理。");
 }
 
 static BOOL ApplyHookProfile(NSString *bundleID, NSDictionary *profile, BOOL global, NSString **message) {
