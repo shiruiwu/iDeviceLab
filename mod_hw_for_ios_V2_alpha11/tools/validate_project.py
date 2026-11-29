@@ -108,6 +108,7 @@ check("Version: 2.0.3~alpha11" in control, "Existing Alpha11 tweak package metad
 resolver_header = (ROOT / "core/container_lookup.h").read_text() if (ROOT / "core/container_lookup.h").is_file() else ""
 check("MCMAppDataContainer" in resolver_header and "MCMMetadataIdentifier" in resolver_header and "contentsOfDirectoryAtPath" not in resolver_header, "Target app container uses direct MobileContainerManager lookup")
 check(all("mod-hw-container-path" in (ROOT / "scripts" / f).read_text() and 'for META in "$APP_ROOT"' not in (ROOT / "scripts" / f).read_text() for f in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh")), "Backup, cleanup, and restore share verified point lookup")
+check("ResolveInstalledAppExecutable" in resolver_header and "--executable" in (ROOT / "core/container_path.m").read_text() and all("--executable" in (ROOT / "scripts" / f).read_text() and "BUNDLE_ROOT" not in (ROOT / "scripts" / f).read_text() for f in ("cleanup-app-container.sh", "restore-app-container.sh")), "Cleanup and restore resolve the installed executable through LaunchServices without scanning Bundle/Application")
 check("THEOS_PACKAGE_SCHEME = rootless" in makefile, "Rootless Theos package scheme")
 check("src/captain_hook/hook.mm" in makefile, "Original hook source remains in target")
 hook_util_source = (ROOT / "src/cydia_substrate_hook/HookUtil.m").read_text()
@@ -370,7 +371,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.24~alpha11\'' in unified_builder and 'Version: 2.0.24~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.25~alpha11\'' in unified_builder and 'Version: 2.0.25~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -426,7 +427,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.24-alpha11"' in core and 'version 0.3.24-alpha11 pid=' in core,
+    check('@"version": @"0.3.25-alpha11"' in core and 'version 0.3.25-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -480,7 +481,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.24~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.25~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

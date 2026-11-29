@@ -5,7 +5,6 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
-BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 SNAPSHOT_ROOT="$BACKUP_ROOT/cleanup-snapshots"
 
@@ -22,16 +21,9 @@ command -v killall >/dev/null 2>&1 || fail '缺少系统 killall，无法确认 
 [ -x "$BIN_DIR/mod-hw-app-backup" ] || fail '缺少 mod-hw-app-backup。'
 [ -x "$BIN_DIR/mod-hw-app-backup-verify" ] || fail '缺少 mod-hw-app-backup-verify。'
 
-APP_MATCH=''
-APP_COUNT=0
-for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
-  [ -f "$INFO" ] || continue
-  IDENTIFIER="$(plutil -extract CFBundleIdentifier raw -o - "$INFO" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then APP_MATCH="$INFO"; APP_COUNT=$((APP_COUNT + 1)); fi
-done
-[ "$APP_COUNT" -eq 1 ] || fail '无法唯一定位已安装 App。'
-EXECUTABLE="$(plutil -extract CFBundleExecutable raw -o - "$APP_MATCH" 2>/dev/null || true)"
-[ -n "$EXECUTABLE" ] || fail '无法读取 App 可执行文件名称。'
+[ -x "$BIN_DIR/mod-hw-container-path" ] || fail '缺少系统应用注册表查询工具。'
+EXECUTABLE="$("$BIN_DIR/mod-hw-container-path" --executable "$BUNDLE_ID")" || fail '无法通过 LaunchServices 唯一定位目标 App；尚未备份或清理数据。'
+case "$EXECUTABLE" in ''|*/*|*..*) fail 'LaunchServices 返回的 App 可执行文件名称不安全。' ;; esac
 if killall -0 "$EXECUTABLE" >/dev/null 2>&1; then
   fail '目标 App 仍在运行，请完全退出后重试。'
 else

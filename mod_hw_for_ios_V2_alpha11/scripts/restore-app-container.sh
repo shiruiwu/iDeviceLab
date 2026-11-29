@@ -4,7 +4,6 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
-BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 ROLLBACK_ROOT="$BACKUP_ROOT/restore-snapshots"
 fail() { echo "还原中止：$*" >&2; exit 1; }
@@ -35,15 +34,8 @@ MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '无法通过�
 [ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标容器路径不安全。'
 [ "$(basename "$MATCH")" = "$SAVED_CONTAINER" ] || fail '当前容器 ID 与备份时不同；拒绝覆盖重装后的新容器。'
 
-APP_MATCH=''; APP_COUNT=0
-for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
-  [ -f "$INFO" ] || continue
-  IDENTIFIER="$(plutil -extract CFBundleIdentifier raw -o - "$INFO" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then APP_MATCH="$INFO"; APP_COUNT=$((APP_COUNT + 1)); fi
-done
-[ "$APP_COUNT" -eq 1 ] || fail '无法唯一定位已安装 App。'
-EXECUTABLE="$(plutil -extract CFBundleExecutable raw -o - "$APP_MATCH" 2>/dev/null || true)"
-[ -n "$EXECUTABLE" ] || fail '无法读取 App 可执行文件名称。'
+EXECUTABLE="$("$BIN_DIR/mod-hw-container-path" --executable "$BUNDLE_ID")" || fail '无法通过 LaunchServices 定位目标 App 可执行文件。'
+case "$EXECUTABLE" in ''|*/*|*..*) fail 'LaunchServices 返回的 App 可执行文件名称不安全。' ;; esac
 command -v killall >/dev/null 2>&1 || fail '缺少系统 killall。'
 if killall -0 "$EXECUTABLE" >/dev/null 2>&1; then fail '目标 App 仍在运行。'; else KILLALL_STATUS=$?; [ "$KILLALL_STATUS" -eq 1 ] || fail '无法可靠确认 App 进程状态。'; fi
 STAMP="$(date '+%Y%m%d-%H%M%S')"
