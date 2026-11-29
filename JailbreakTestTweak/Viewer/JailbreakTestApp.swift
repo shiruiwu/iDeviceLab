@@ -138,11 +138,11 @@ struct ContentView: View {
             }
             .navigationTitle("检测诊断")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     Button("清空") { Task { await model.clear() } }
                         .disabled(model.report?.events?.isEmpty != false)
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .navigationBarTrailing) {
                     if let url = model.exportURL {
                         ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
                     }
