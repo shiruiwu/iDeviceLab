@@ -12,7 +12,9 @@ EOF
 chown mobile:mobile "$CFG" 2>/dev/null || true
 chmod 0600 "$CFG"
 fi
-if command -v uicache >/dev/null 2>&1; then
+if [ -x /var/jb/usr/bin/uicache ]; then
+  /var/jb/usr/bin/uicache -p /var/jb/Applications/JailbreakTest.app >/dev/null 2>&1 || true
+elif command -v uicache >/dev/null 2>&1; then
   uicache -p /var/jb/Applications/JailbreakTest.app >/dev/null 2>&1 || true
 fi
 PLIST=/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist
