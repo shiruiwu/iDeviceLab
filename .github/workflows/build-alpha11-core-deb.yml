@@ -43,7 +43,8 @@ jobs:
           sh -n core/layout/DEBIAN/postinst
           sh -n core/layout/DEBIAN/prerm
           sh -n core/layout/DEBIAN/postrm
-          python3 tools/validate_project.py
+          # The project-wide validator expects a prebuilt Full Suite package;
+          # this workflow builds Core independently and verifies its payload below.
 
       - name: Build Core DEB
         run: bash scripts/build-core-deb.sh
