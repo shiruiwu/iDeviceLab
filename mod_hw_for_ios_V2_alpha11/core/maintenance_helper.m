@@ -812,8 +812,66 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
 
 static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
-    // Read the mobile-owned status mirror. Do not enumerate Data/Application:
-    // iOS may deny that directory even when the Root Helper can perform cleanup.
+    // The request and completion live beside each other inside the target app's
+    // own container. Resolve it with the same LaunchServices-backed CLI used by
+    // the cleaner; do not depend on chowning a global Preferences directory.
+    NSString *resolver = JailbreakPath(@"usr/bin/mod-hw-container-path");
+    if (resolver && access(resolver.fileSystemRepresentation, X_OK) == 0) {
+        NSString *output = nil;
+        BOOL timedOut = NO, truncated = NO;
+        int code = RunFixedTool(resolver.fileSystemRepresentation, @[bundleID], &output, &timedOut, &truncated);
+        NSString *container = [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        NSString *prefix = @"/var/mobile/Containers/Data/Application/";
+        if (code == 0 && !timedOut && !truncated && [container hasPrefix:prefix] &&
+            ![container containsString:@"\n"] && ![container containsString:@".."] &&
+            ![container containsString:@"\\"]) {
+            NSString *marker = [container stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+            struct stat containerStat, markerStat;
+            if (lstat(container.fileSystemRepresentation, &containerStat) == 0 && S_ISDIR(containerStat.st_mode) &&
+                lstat(marker.fileSystemRepresentation, &markerStat) == 0 && S_ISREG(markerStat.st_mode)) {
+                NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
+                NSString *requestPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
+                NSString *resultPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.result.plist"];
+                struct passwd *mobile = getpwnam("mobile");
+                NSDictionary *request = nil, *result = nil;
+                struct stat requestStat, resultStat, cacheStat;
+                if (lstat(cache.fileSystemRepresentation, &cacheStat) == 0 && S_ISDIR(cacheStat.st_mode) &&
+                    lstat(requestPath.fileSystemRepresentation, &requestStat) == 0) {
+                    if (!mobile || !S_ISREG(requestStat.st_mode) || requestStat.st_uid != mobile->pw_uid ||
+                        (requestStat.st_mode & 0777) != 0600)
+                        return Failure(@"目标 App 容器中的 Keychain 请求文件权限或类型异常。");
+                    request = [NSDictionary dictionaryWithContentsOfFile:requestPath];
+                }
+                if (lstat(resultPath.fileSystemRepresentation, &resultStat) == 0) {
+                    if (!mobile || !S_ISREG(resultStat.st_mode) || resultStat.st_uid != mobile->pw_uid ||
+                        (resultStat.st_mode & 0777) != 0600)
+                        return Failure(@"目标 App 容器中的 Keychain 结果文件权限或类型异常。");
+                    result = [NSDictionary dictionaryWithContentsOfFile:resultPath];
+                }
+                NSString *requestID = [request[@"requestID"] isKindOfClass:NSString.class] ? request[@"requestID"] : nil;
+                NSString *resultID = [result[@"requestID"] isKindOfClass:NSString.class] ? result[@"requestID"] : nil;
+                BOOL requestValid = [request isKindOfClass:NSDictionary.class] &&
+                    [request[@"bundleIdentifier"] isEqualToString:bundleID] && IsHexString(requestID, 32);
+                BOOL resultValid = [result isKindOfClass:NSDictionary.class] &&
+                    [result[@"bundleIdentifier"] isEqualToString:bundleID] && IsHexString(resultID, 32);
+                if (resultValid && (!requestValid || [requestID isEqualToString:resultID]) &&
+                    [result[@"success"] respondsToSelector:@selector(boolValue)]) {
+                    BOOL success = [result[@"success"] boolValue];
+                    NSDate *completedAt = [result[@"completedAt"] isKindOfClass:NSDate.class] ? result[@"completedAt"] : nil;
+                    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+                    formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+                    formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+                    NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
+                    return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
+                              @"output": [NSString stringWithFormat:@"Keychain 清理%@。\n完成时间：%@\n状态来源：目标 App 容器内的 Hook 回报。\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组和 iCloud 同步项目不在范围内。", success ? @"成功" : @"失败", time] };
+                }
+                if (requestValid)
+                    return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
+                              @"output": @"Keychain 请求文件已在目标 App 容器中，尚无完成回报。请打开目标 App 一次，再检查结果。" };
+            }
+        }
+    }
+    // Backward compatibility with older Hooks that only reported to Core.
     struct passwd *mobile = getpwnam("mobile");
     NSString *sharedDirectory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
     NSString *sharedPath = [[sharedDirectory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
@@ -824,23 +882,18 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
         if (!S_ISREG(sharedStat.st_mode) || sharedStat.st_uid != mobile->pw_uid || (sharedStat.st_mode & 0777) != 0600)
             return Failure(@"Keychain 清理状态文件权限校验失败。");
         NSDictionary *shared = [NSDictionary dictionaryWithContentsOfFile:sharedPath];
-        if (![shared isKindOfClass:NSDictionary.class] || ![shared[@"bundleIdentifier"] isEqualToString:bundleID])
-            return Failure(@"Keychain 清理状态与目标 App 不匹配。");
-        if ([shared[@"state"] isEqualToString:@"pending"])
-            return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
-                      @"output": @"Keychain 清理任务已排队，尚未收到目标 App 的完成回报。请打开目标 App 一次，再检查结果。" };
-        if ([shared[@"state"] isEqualToString:@"completed"] && [shared[@"success"] respondsToSelector:@selector(boolValue)]) {
-            BOOL success = [shared[@"success"] boolValue];
-            NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
-            NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
-            formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
-            formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-            NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
-            return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
-                      @"output": [NSString stringWithFormat:@"Keychain 清理%@。\n完成时间：%@\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组和 iCloud 同步项目不在范围内。", success ? @"成功" : @"失败", time] };
+        if ([shared isKindOfClass:NSDictionary.class] && [shared[@"bundleIdentifier"] isEqualToString:bundleID]) {
+            if ([shared[@"state"] isEqualToString:@"pending"])
+                return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
+                          @"output": @"Keychain 清理任务已排队，尚未收到目标 App 的完成回报。请打开目标 App 一次，再检查结果。" };
+            if ([shared[@"state"] isEqualToString:@"completed"] && [shared[@"success"] respondsToSelector:@selector(boolValue)]) {
+                BOOL success = [shared[@"success"] boolValue];
+                return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
+                          @"output": [NSString stringWithFormat:@"Keychain 清理%@。\n状态来源：兼容旧版共享回报。", success ? @"成功" : @"失败"] };
+            }
         }
     }
-    return Failure(@"当前没有共享状态记录。升级后先打开目标 App 一次，让仍在队列中的清理任务执行并回报，再检查结果。此提示本身不代表清理成功或失败，也不需要重做 App 数据清理。");
+    return Failure(@"没有找到目标 App 容器中的待处理请求或完成回报，也没有可用的旧版共享状态。请先重新排队，再打开目标 App 一次。");
 }
 
 static NSDictionary *QueueKeychainCleanup(NSString *bundleID) {

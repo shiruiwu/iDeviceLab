@@ -15,6 +15,13 @@ RESOLVER="$SCRIPT_DIR/mod-hw-container-path"
 # Both lookups must agree on the same installed target before any write.
 EXECUTABLE="$("$RESOLVER" --executable "$BUNDLE_ID")" || fail '无法通过 LaunchServices 唯一定位目标 App；没有排队。'
 case "$EXECUTABLE" in ''|*/*|*..*) fail '目标 App 可执行文件名不安全；没有排队。' ;; esac
+command -v killall >/dev/null 2>&1 || fail '缺少进程状态检查工具；没有排队。'
+if killall -0 "$EXECUTABLE" >/dev/null 2>&1; then
+  fail '目标 App 仍在运行，请完全退出后再排队。'
+else
+  KILLALL_STATUS=$?
+  [ "$KILLALL_STATUS" -eq 1 ] || fail '无法可靠确认目标 App 已退出；没有排队。'
+fi
 CONTAINER="$("$RESOLVER" "$BUNDLE_ID")" || fail '系统容器注册表未能唯一定位目标 App；没有排队。'
 case "$CONTAINER" in /var/mobile/Containers/Data/Application/*) ;; *) fail '解析出的路径不属于 App 数据容器；没有排队。' ;; esac
 [ -d "$CONTAINER" ] && [ ! -L "$CONTAINER" ] || fail '目标容器路径不安全；没有排队。'
@@ -25,17 +32,6 @@ MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
 MOBILE_GID="$(id -g mobile 2>/dev/null || echo invalid)"
 [ "$MOBILE_UID" != invalid ] && [ "$MOBILE_GID" != invalid ] || fail '无法定位 mobile 账户；没有排队。'
 
-PREFERENCES='/var/mobile/Library/Preferences'
-STATUS_DIR="$PREFERENCES/com.modhw.ios.hook-status"
-STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"
-[ -d "$PREFERENCES" ] && [ ! -L "$PREFERENCES" ] || fail 'Hook 状态父目录不可用；没有排队。'
-if [ -L "$STATUS_DIR" ] || { [ -e "$STATUS_DIR" ] && [ ! -d "$STATUS_DIR" ]; }; then
-  fail 'Hook 状态目录类型不安全；没有排队。'
-fi
-mkdir -p "$STATUS_DIR" || fail '无法创建 Hook 状态目录；没有排队。'
-chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_DIR" && chmod 0700 "$STATUS_DIR" || fail '无法修复 Hook 状态目录权限；没有排队。'
-[ "$(/usr/bin/stat -f '%u:%g:%Lp' "$STATUS_DIR" 2>/dev/null || echo invalid)" = "$MOBILE_UID:$MOBILE_GID:700" ] || fail 'Hook 状态目录权限校验失败；没有排队。'
-
 LIBRARY="$CONTAINER/Library"
 CACHE_DIR="$LIBRARY/Caches"
 if [ -L "$LIBRARY" ] || { [ -e "$LIBRARY" ] && [ ! -d "$LIBRARY" ]; }; then fail '目标 App Library 路径不安全；没有排队。'; fi
@@ -45,11 +41,8 @@ chown "$MOBILE_UID:$MOBILE_GID" "$LIBRARY" && chmod 0700 "$LIBRARY" || fail '无
 [ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] || fail '目标 App 请求目录类型不安全；没有排队。'
 chown "$MOBILE_UID:$MOBILE_GID" "$CACHE_DIR" && chmod 0700 "$CACHE_DIR" || fail '无法设置目标 App 请求目录权限；没有排队。'
 
-if [ -e "$STATUS_PATH" ] || [ -L "$STATUS_PATH" ]; then
-  [ -f "$STATUS_PATH" ] && [ ! -L "$STATUS_PATH" ] || fail '已有状态文件类型不安全；没有排队。'
-  chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_PATH" && chmod 0600 "$STATUS_PATH" || fail '无法修复状态文件权限；没有排队。'
-fi
 REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
+RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"
 REQUEST_EXISTS=0
 REQUEST_CREATED=0
 if [ -e "$REQUEST_PATH" ] || [ -L "$REQUEST_PATH" ]; then
@@ -61,6 +54,16 @@ if [ -e "$REQUEST_PATH" ] || [ -L "$REQUEST_PATH" ]; then
   case "$REQUEST_ID" in *[!0-9a-fA-F]*|'') fail '已有请求编号无效；拒绝覆盖。' ;; esac
   [ "${#REQUEST_ID}" -eq 32 ] || fail '已有请求编号长度无效；拒绝覆盖。'
   REQUEST_EXISTS=1
+  if [ -e "$RESULT_PATH" ] || [ -L "$RESULT_PATH" ]; then
+    [ -f "$RESULT_PATH" ] && [ ! -L "$RESULT_PATH" ] || fail '已有结果文件类型不安全；没有排队。'
+    RESULT_BUNDLE="$(plutil -extract bundleIdentifier raw -o - "$RESULT_PATH" 2>/dev/null || true)"
+    RESULT_ID="$(plutil -extract requestID raw -o - "$RESULT_PATH" 2>/dev/null || true)"
+    if [ "$RESULT_BUNDLE" = "$BUNDLE_ID" ] && [ "$RESULT_ID" = "$REQUEST_ID" ]; then
+      rm -f "$REQUEST_PATH"
+      echo "Keychain 清理任务已有 App 容器内完成回报：$BUNDLE_ID。"
+      exit 0
+    fi
+  fi
 else
   REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   [ "${#REQUEST_ID}" -eq 32 ] || fail '无法生成安全请求标识；没有排队。'
@@ -83,33 +86,8 @@ EOF
   REQUEST_CREATED=1
 fi
 
-STATUS_STATE="$(plutil -extract state raw -o - "$STATUS_PATH" 2>/dev/null || true)"
-STATUS_BUNDLE="$(plutil -extract bundleIdentifier raw -o - "$STATUS_PATH" 2>/dev/null || true)"
-STATUS_REQUEST="$(plutil -extract requestID raw -o - "$STATUS_PATH" 2>/dev/null || true)"
-if [ "$STATUS_BUNDLE" = "$BUNDLE_ID" ] && [ "$STATUS_REQUEST" = "$REQUEST_ID" ] && [ "$STATUS_STATE" = completed ]; then
-  rm -f "$REQUEST_PATH"
-  echo "Keychain 清理任务已有完成回报：$BUNDLE_ID。请使用“检查 Keychain 清理结果”读取完成状态。"
-  exit 0
+if [ "$REQUEST_EXISTS" -eq 1 ]; then
+  echo "目标 App 已有 Keychain 清理请求：$BUNDLE_ID。打开目标 App 一次后检查结果。"
+else
+  echo "Keychain 清理请求已写入目标 App 容器：$BUNDLE_ID。请打开目标 App 一次，再检查清理结果。"
 fi
-if [ "$STATUS_BUNDLE" = "$BUNDLE_ID" ] && [ "$STATUS_REQUEST" = "$REQUEST_ID" ] && [ "$STATUS_STATE" = pending ]; then
-  echo "目标 App 已有 Keychain 清理任务排队：$BUNDLE_ID。打开目标 App 一次后检查结果。"
-  exit 0
-fi
-
-STATUS_TMP="$STATUS_PATH.tmp.$(/usr/bin/od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-if ! (set -C; cat > "$STATUS_TMP") <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>bundleIdentifier</key><string>$BUNDLE_ID</string><key>requestID</key><string>$REQUEST_ID</string><key>state</key><string>pending</string></dict></plist>
-EOF
-then
-  rm -f "$STATUS_TMP"
-  [ "$REQUEST_CREATED" -eq 0 ] || rm -f "$REQUEST_PATH"
-  fail '无法安全写入共享状态；没有确认任务已排队。'
-fi
-chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_TMP" && chmod 0600 "$STATUS_TMP" && mv "$STATUS_TMP" "$STATUS_PATH" || {
-  rm -f "$STATUS_TMP"
-  [ "$REQUEST_CREATED" -eq 0 ] || rm -f "$REQUEST_PATH"
-  fail '无法安全写入共享状态；没有确认任务已排队。'
-}
-echo "Keychain 清理任务已排队：$BUNDLE_ID。请打开目标 App 一次，再检查清理结果。"

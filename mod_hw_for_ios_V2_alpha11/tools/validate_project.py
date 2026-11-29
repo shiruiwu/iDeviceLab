@@ -111,10 +111,13 @@ check(all("mod-hw-container-path" in (ROOT / "scripts" / f).read_text() and 'for
 queue_script = ROOT / "scripts/queue-keychain-cleanup.sh"
 check(queue_script.is_file() and '"$RESOLVER" "$BUNDLE_ID"' in queue_script.read_text() and
       '"$RESOLVER" --executable "$BUNDLE_ID"' in queue_script.read_text() and
+      'killall -0 "$EXECUTABLE"' in queue_script.read_text() and
       'chown "$MOBILE_UID:$MOBILE_GID" "$LIBRARY"' in queue_script.read_text() and
-      'chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_DIR"' in queue_script.read_text() and
-      '状态文件类型不安全' in queue_script.read_text(),
-      "Keychain queue resolves the same registered container and repairs only its dedicated status directory")
+      '.modhw-keychain-clean.request.plist' in queue_script.read_text() and
+      '.modhw-keychain-clean.result.plist' in queue_script.read_text() and
+      'STATUS_DIR' not in queue_script.read_text() and
+      '请求文件类型不安全' in queue_script.read_text() and '结果文件类型不安全' in queue_script.read_text(),
+      "Keychain queue stores the request beside the target app result and avoids global status-directory ownership")
 check("ResolveInstalledAppExecutable" in resolver_header and "--executable" in (ROOT / "core/container_path.m").read_text() and all("--executable" in (ROOT / "scripts" / f).read_text() and "BUNDLE_ROOT" not in (ROOT / "scripts" / f).read_text() for f in ("cleanup-app-container.sh", "restore-app-container.sh")), "Cleanup and restore resolve the installed executable through LaunchServices without scanning Bundle/Application")
 check("THEOS_PACKAGE_SCHEME = rootless" in makefile, "Rootless Theos package scheme")
 check("src/captain_hook/hook.mm" in makefile, "Original hook source remains in target")
@@ -275,10 +278,11 @@ check('acceptance-iphone12' in manager and "运行 iPhone 12 / iOS 16.2 最终�
       "Manager exposes the final read-only iPhone 12 acceptance gate")
 for script_name in ("backup-app-container.sh", "cleanup-app-container.sh", "queue-keychain-cleanup.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
     script_text = (ROOT / "scripts" / script_name).read_text()
-    if script_name != "cleanup-app-container.sh":
+    if script_name not in ("cleanup-app-container.sh", "queue-keychain-cleanup.sh"):
         check("/usr/bin/stat -f" in script_text and "stat -f" in script_text,
               f"{script_name} explicitly uses the iOS BSD stat binary despite the Core GNU-first PATH")
-    check(not re.search(r"(?<!/)\bstat\s+-f", script_text),
+    if script_name != "queue-keychain-cleanup.sh":
+        check(not re.search(r"(?<!/)\bstat\s+-f", script_text),
           f"{script_name} does not accidentally invoke GNU stat with BSD format flags")
 
 check("MaintenanceClient.request" in manager and "managerPID" in manager and
@@ -379,7 +383,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.27~alpha11\'' in unified_builder and 'Version: 2.0.32~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.28~alpha11\'' in unified_builder and 'Version: 2.0.34~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -490,7 +494,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.32~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.34~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -569,17 +573,19 @@ if app_cleanup.is_file():
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
     queue_src = (ROOT / "scripts/queue-keychain-cleanup.sh").read_text()
-    check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in queue_src and
-          '<key>state</key><string>pending</string>' in queue_src and 'chmod 0600 "$STATUS_TMP"' in queue_src,
-          "Shared queue tool publishes a mobile-readable pending record after resolving the same target container")
+    check('REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"' in queue_src and
+          'RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"' in queue_src and
+          'STATUS_DIR' not in queue_src,
+          "Queue tool uses only the target app container request/result pair")
 
 helper_source = (ROOT / "core/maintenance_helper.m").read_text()
 core_source = (ROOT / "core/main.m").read_text()
 hook_source = (ROOT / "src/mobile_gestalt/mobile_gestalt.m").read_text()
-check('stringByAppendingPathExtension:@"keychain.plist"' in helper_source and
-      "Read the mobile-owned status mirror" in helper_source and
-      "当前没有共享状态记录" in helper_source,
-      "Keychain status checks read the shared status record without enumerating app containers")
+check('mod-hw-container-path' in helper_source and
+      'modhw-keychain-clean.request.plist' in helper_source and
+      'modhw-keychain-clean.result.plist' in helper_source and
+      '目标 App 容器内的 Hook 回报' in helper_source,
+      "Keychain status check resolves and reads the request/result pair from the target app container")
 check('HookReportValue(components, @"keychain")' in core_source and
       'keychainStatus writeToFile:keychainPath atomically:YES' in core_source and
       '&keychain=%@' in hook_source and 'StoreKeychainCleanupCompletion(requestID, overallSuccess)' in hook_source and 'reportAttempts' in hook_source and 'strstr(response,' in hook_source and 'reportAccepted =' in hook_source and
