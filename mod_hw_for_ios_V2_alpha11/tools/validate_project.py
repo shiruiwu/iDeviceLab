@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 12726)
-Total output lines: 646
-
 #!/usr/bin/env python3
 """Static checks for the Alpha11 tweak, manager, and config utility package."""
 from pathlib import Path
@@ -239,7 +236,131 @@ check("hookConfiguration" in profile_models and "UniqueDeviceID" in profile_mode
       'values["BatteryPercent"]' in profile_models and 'values["MemoryGB"]' in profile_models and
       'values["Latitude"]' in profile_models and 'values["Longitude"]' in profile_models and
       "randomizeHookIdentifiers" in profile_store,
-      "Persistent profiles include Hook identifiers and configurable CoreT…2726 tokens truncated….is_file():
+      "Persistent profiles include Hook identifiers and configurable CoreTelephony phone number")
+helper_source = (ROOT / "core/maintenance_helper.m").read_text()
+check("apply-profile" in profile_view and "apply-global-profile" in profile_view and "onOperation" in profile_view and "recordOperation" in manager and
+      "BOOL isGlobalProfile = [action isEqualToString:@" in helper_source and
+      'ApplyHookProfile(isGlobalProfile ? nil : bundleID, request[@"profile"], isGlobalProfile' in helper_source and
+      "com.modhw.ios.devices.plist" in helper_source and
+      'isEqualToString:@"apply-profile", @"apply-global-profile"' not in helper_source and
+      "MaintenanceClient.request" in profile_view and
+      "确认写入并备份旧配置" in profile_view and "强制关闭并重新打开目标 App" in profile_view and
+      'action: "hook-status"' in profile_view and "检查 Hook" in profile_view,
+      "Profile manager dispatches validated per-App and global Hook profiles through Root Helper after explicit confirmation")
+check("ProfileManagerView(" in manager and "availableApps:" in manager and "ProfileAppOption" in profile_models and "availableApps" in profile_view and "ProfileStore()" in app_entry and
+      ".environmentObject(profileStore)" in app_entry and
+      "应用选择与配置绑定" in profile_view and "全部参数一键随机" in profile_view and
+      "配置备份" not in profile_view and "导入配置 JSON" not in profile_view and
+      "struct DeviceProfile" in profile_models and "func importData" in profile_store,
+      "Profile manager preserves profile storage and app bindings without import/export controls")
+check("\\\\(" not in profile_view,
+      "Original profile manager interpolates profile names and app launch results correctly")
+check('case "$ACTION" in' in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
+      "必须在越狱终端以 root 身份运行" in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
+      all(action in (ROOT / "scripts/maintenance-dispatch.sh").read_text() for action in ("backup)", "verify)", "restore)", "clean)")) and
+      "未知操作" in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
+      'SCRIPT_DIR=' in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
+      '"$BIN_DIR/mod-hw-app-clean"' in (ROOT / "scripts/maintenance-dispatch.sh").read_text(),
+      "Root-only maintenance dispatcher resolves its own install directory and exposes only fixed maintenance actions")
+check("mod-hw-maintenance" in package_builder and "maintenance-dispatch.sh" in package_builder,
+      "Rootless utility DEB packages the fixed-command terminal fallback dispatcher")
+check('acceptance-iphone12' in manager and "运行 iPhone 12 / iOS 16.2 最终验收" in manager,
+      "Manager exposes the final read-only iPhone 12 acceptance gate")
+for script_name in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
+    script_text = (ROOT / "scripts" / script_name).read_text()
+    check("/usr/bin/stat -f" in script_text and "stat -f" in script_text,
+          f"{script_name} explicitly uses the iOS BSD stat binary despite the Core GNU-first PATH")
+    check(not re.search(r"(?<!/)\bstat\s+-f", script_text),
+          f"{script_name} does not accidentally invoke GNU stat with BSD format flags")
+
+check("MaintenanceClient.request" in manager and "managerPID" in manager and
+      "managerGroupContainer" in manager and "containerURL(forSecurityApplicationGroupIdentifier:" in manager and
+      "group.com.idevelab.manager" in manager and "127.0.0.1:18081/maintenance" in manager and
+      "X-iDeviceLab-Manager-Token" in manager and "bridgeTokenName" in manager and
+      "SecRandomCopyBytes" in manager and 'MaintenanceClient.request(action: "pair")' in manager and "func pairMaintenanceHelper()" in manager and
+      "config-backup" in manager and "keychain-diagnose" in manager and "keychain-enqueue" in manager and "仅排队 Keychain 清理" in manager and "confirmationDialog" in manager and
+      "helperPaired" in manager and "performMaintenance" in manager and "managerContainer" not in manager,
+      "Sandboxed Manager uses the explicitly entitled shared App Group token and gates destructive actions behind explicit confirmation")
+check('static NSDictionary *QueueKeychainCleanup(NSString *bundleID)' in helper_text and
+      'WriteMobilePlist(requestPath, request, mobile->pw_uid, mobile->pw_gid)' in helper_text and
+      'WriteMobilePlist(statusPath, status, mobile->pw_uid, mobile->pw_gid)' in helper_text and
+      '没有清理 App 数据' in helper_text,
+      "Keychain retry queues a private Keychain task without clearing the app container")
+check("UIPasteboard.general.string = command" in manager,
+      "Manager maintenance commands can be copied for execution in the jailbreak terminal")
+check('Picker("已安装应用", selection: $maintenanceBundleID)' in manager and
+      'TextField("Bundle ID' in manager and 'bundleID: bundleID.isEmpty ? nil : bundleID' in manager and
+      'archive: archive.isEmpty ? nil : archive' in manager,
+      "Manager sends the selected Bundle ID and backup filename to the Root Helper")
+check("safeShellArgument" in manager and "replacingOccurrences" in manager and "请填写" in manager,
+      "Manager safely quotes shell arguments and marks blank placeholders")
+check("detailParts.isEmpty" in manager and "result.exitCode ?? -1" in manager and
+      "recordOperation(action" in manager,
+      "Manager preserves empty-output maintenance failures and exposes helper exit codes in operation history")
+check('hookWritePending ? "已写入，待验证"' in manager,
+      "Manager does not present a profile file write as proof of runtime Hook activation")
+check("\\\\(" not in manager,
+      "Manager maintenance command and backup-result strings use live Swift interpolation")
+
+check("selectedProfileBundleID" in manager and "导出为所选应用的独立配置" in manager and
+      "com.modhw.ios.profiles" in manager and "exportAsPerAppProfile" in manager,
+      "Manager can export the imported plist under a selected installed App's Bundle ID")
+check("canExportPerAppProfile" in manager and '"UniqueDeviceID"' in manager and
+      "udid.count == 40" in manager and "normalized.count == 12" in manager,
+      "Manager validates the Hook-required UDID and enabled MAC address fields before per-app export")
+check("PropertyListSerialization.propertyList" in manager, "Manager parses plist structure")
+check("字段值未展示" in manager, "Manager does not display plist values")
+check('http://127.0.0.1:18081/status' in manager and 'MaintenanceClient.request(action: "installed-apps")' in manager and 'payload["mode"] as? String == "sandboxed-app-group-bridge"' in manager,
+      "Manager validates Core and reads the installed app catalog through the authenticated Root Helper")
+check("POST to Core is rejected with HTTP 405" in (ROOT / "scripts/selftest-device.sh").read_text() and
+      "for endpoint in system apps tools profiles backups" in (ROOT / "scripts/selftest-device.sh").read_text(),
+      "On-device self-test verifies all read-only endpoints and rejects POST without changing device data")
+check('import UIKit' in manager and 'UIPasteboard.general.string = command' in manager,
+      "Manager explicitly imports UIKit for native command-copy support")
+check('http://127.0.0.1:18081/system' in manager and 'fetchSystemSummary()' in manager and
+      'DeviceSummary' in manager and 'diskFreeBytes' in manager,
+      "Manager reads the Core system summary and displays device and storage information")
+check('http://127.0.0.1:18081/tools' in manager and 'fetchMaintenanceTools()' in manager and
+      'MaintenanceTool' in manager and '已安装' in manager and '缺失' in manager,
+      "Manager displays the live installed state of jailbreak maintenance tools")
+check('http://127.0.0.1:18081/profiles' in manager and 'fetchAppProfiles()' in manager and
+      'AppProfile' in manager and '越狱端已安装配置' in manager and '格式有效' in manager,
+      "Manager displays read-only per-app Hook profile inventory and plist validity")
+
+
+check('NSAllowsLocalNetworking' in ipa and 'grep -q true' in ipa,
+      "TrollStore IPA permits local-network ATS exception for loopback Core status")
+check("RawPlistDocument" in manager and "regularFileWithContents: data" in manager,
+      "Manager exports original bytes unchanged")
+check("ARCHS=arm64" in ipa and "unzip -t" in ipa, "IPA build targets arm64 and verifies archive")
+check(core_source.is_file() and core_makefile.is_file() and core_control.is_file() and core_daemon.is_file(),
+      "Alpha11 read-only Core source and Rootless package files exist")
+helper_source = ROOT / "core/maintenance_helper.m"
+pair_source = ROOT / "core/manager_pair.m"
+helper_daemon = ROOT / "core/layout/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist"
+if helper_daemon.is_file():
+    helper_plist = plistlib.loads(helper_daemon.read_bytes())
+    check(helper_plist.get("Label") == "com.idevelab.maintenance.alpha11" and
+          helper_plist.get("ProgramArguments") == ["/var/jb/usr/bin/mod-hw-maintenance-helper"] and
+          helper_plist.get("UserName") == "root" and helper_plist.get("GroupName") == "wheel",
+          "Root maintenance helper has a dedicated root-owned launchd service")
+check('JailbreakRootPath' in (ROOT / "core/maintenance_helper.m").read_text() and
+      'stringWithFormat:@"%@/usr/bin:%@/bin:/usr/bin:/bin:/usr/sbin:/sbin"' in (ROOT / "core/maintenance_helper.m").read_text(),
+      "Root helper resolves the active bootstrap and derives its maintenance PATH dynamically")
+check((ROOT / "core/CodeSignCompat.h").is_file() and
+      "CS_OPS_CDHASH 5" in (ROOT / "core/CodeSignCompat.h").read_text() and
+      "CS_KILLED 0x01000000" in (ROOT / "core/CodeSignCompat.h").read_text(),
+      "Code-signature process hash compatibility declarations match XNU ABI constants")
+check(helper_source.is_file() and pair_source.is_file(),
+      "Pinned-signature maintenance helper and explicit Manager pairing utility exist")
+if helper_source.is_file():
+    src = helper_source.read_text()
+    check("LOCAL_PEERPID" in src and "getpeereid" in src and "CS_OPS_CDHASH" in src and
+          "CS_VALID" in src and "com.idevelab.manager-cdhash" in src and
+          "posix_spawn" in src and "300.0" in src and "ApplyHookProfile" in src and "WriteSecureFile" in src and "UniqueDeviceID" in src and "UniqueDeviceIDData" in src and
+          all(action in src for action in ('@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"keychain-enqueue"', '@"config-backup"', '@"config-restore"', '@"keychain-diagnose"', '@"diagnose-config"', '@"selftest"', '@"acceptance-iphone12"', '@"apply-profile"')),
+          "Root helper authenticates the paired process signature and executes only bounded fixed maintenance commands")
+if pair_source.is_file():
     src = pair_source.read_text()
     check("KERN_PROCARGS2" in src and "com.modhw.manager" in src and
           "com.modhw.manager.sandboxed" in src and
