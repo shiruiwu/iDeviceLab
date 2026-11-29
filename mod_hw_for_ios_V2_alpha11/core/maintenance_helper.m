@@ -889,6 +889,117 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
     return Failure(@"当前没有共享状态记录。升级后先打开目标 App 一次，让仍在队列中的清理任务执行并回报，再检查结果。此提示本身不代表清理成功或失败，也不需要重做 App 数据清理。");
 }
 
+static BOOL EnsureMobileDirectory(NSString *path, uid_t mobileUID, gid_t mobileGID, mode_t mode) {
+    struct stat metadata;
+    if (lstat(path.fileSystemRepresentation, &metadata) != 0) {
+        if (errno != ENOENT || mkdir(path.fileSystemRepresentation, mode) != 0) return NO;
+    } else if (!S_ISDIR(metadata.st_mode)) {
+        return NO;
+    }
+    return lstat(path.fileSystemRepresentation, &metadata) == 0 && S_ISDIR(metadata.st_mode) &&
+           chown(path.fileSystemRepresentation, mobileUID, mobileGID) == 0 &&
+           chmod(path.fileSystemRepresentation, mode) == 0 &&
+           lstat(path.fileSystemRepresentation, &metadata) == 0 && S_ISDIR(metadata.st_mode) &&
+           metadata.st_uid == mobileUID && metadata.st_gid == mobileGID && (metadata.st_mode & 0777) == mode;
+}
+
+static BOOL WriteMobilePlist(NSString *path, NSDictionary *value, uid_t mobileUID, gid_t mobileGID) {
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:value
+                                                              format:NSPropertyListXMLFormat_v1_0
+                                                             options:0 error:nil];
+    if (!data) return NO;
+    NSString *temporary = [path stringByAppendingFormat:@".tmp.%d.%@", getpid(), [NSUUID UUID].UUIDString];
+    int fd = open(temporary.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) return NO;
+    const uint8_t *bytes = data.bytes;
+    size_t offset = 0;
+    BOOL okay = YES;
+    while (offset < data.length) {
+        ssize_t count = write(fd, bytes + offset, data.length - offset);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) { okay = NO; break; }
+        offset += (size_t)count;
+    }
+    if (okay) okay = fchown(fd, mobileUID, mobileGID) == 0 && fchmod(fd, 0600) == 0 && fsync(fd) == 0;
+    close(fd);
+    if (!okay || rename(temporary.fileSystemRepresentation, path.fileSystemRepresentation) != 0) {
+        unlink(temporary.fileSystemRepresentation);
+        return NO;
+    }
+    struct stat metadata;
+    return lstat(path.fileSystemRepresentation, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
+           metadata.st_uid == mobileUID && metadata.st_gid == mobileGID && (metadata.st_mode & 0777) == 0600;
+}
+
+static NSDictionary *QueueKeychainCleanup(NSString *bundleID) {
+    if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
+    struct passwd *mobile = getpwnam("mobile");
+    if (!mobile) return Failure(@"无法定位 mobile 账户。");
+    NSString *filterError = nil;
+    if (!AddBundleToSubstrateFilter(bundleID, &filterError))
+        return Failure(filterError ?: @"无法将目标 App 加入 Hook 注入名单。");
+    NSString *diagnostic = nil;
+    NSString *container = FindUniqueAppContainer(bundleID, &diagnostic);
+    if (!container) return Failure(diagnostic ?: @"无法唯一定位目标 App 数据容器。");
+    struct stat containerStat;
+    if (lstat(container.fileSystemRepresentation, &containerStat) != 0 || !S_ISDIR(containerStat.st_mode) ||
+        containerStat.st_uid != mobile->pw_uid)
+        return Failure(@"目标 App 容器校验失败；没有创建 Keychain 清理任务。");
+
+    NSString *library = [container stringByAppendingPathComponent:@"Library"];
+    NSString *cache = [library stringByAppendingPathComponent:@"Caches"];
+    if (!EnsureMobileDirectory(library, mobile->pw_uid, mobile->pw_gid, 0700) ||
+        !EnsureMobileDirectory(cache, mobile->pw_uid, mobile->pw_gid, 0700))
+        return Failure(@"无法安全准备目标 App 的任务目录；没有清理 App 数据。");
+
+    NSString *statusDirectory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
+    NSString *preferences = @"/var/mobile/Library/Preferences";
+    struct stat preferencesStat;
+    if (lstat(preferences.fileSystemRepresentation, &preferencesStat) != 0 || !S_ISDIR(preferencesStat.st_mode) ||
+        preferencesStat.st_uid != mobile->pw_uid ||
+        !EnsureMobileDirectory(statusDirectory, mobile->pw_uid, mobile->pw_gid, 0700))
+        return Failure(@"无法安全准备共享状态目录；没有创建 Keychain 清理任务。");
+
+    NSString *statusPath = [[statusDirectory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
+    struct stat statusStat;
+    NSDictionary *existing = nil;
+    if (lstat(statusPath.fileSystemRepresentation, &statusStat) == 0) {
+        if (!S_ISREG(statusStat.st_mode) || statusStat.st_uid != mobile->pw_uid || statusStat.st_gid != mobile->pw_gid ||
+            (statusStat.st_mode & 0777) != 0600)
+            return Failure(@"现有 Keychain 状态文件权限或类型不安全；没有创建新任务。");
+        existing = [NSDictionary dictionaryWithContentsOfFile:statusPath];
+    } else if (errno != ENOENT) {
+        return Failure(@"无法安全读取现有 Keychain 状态；没有创建新任务。");
+    }
+    if ([existing[@"state"] isEqualToString:@"pending"] && [existing[@"bundleIdentifier"] isEqualToString:bundleID])
+        return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-enqueue",
+                  @"output": @"已有一个 Keychain 清理任务排队，不重复创建。打开目标 App 后再检查结果。" };
+
+    NSString *requestID = [[[NSUUID UUID].UUIDString stringByReplacingOccurrencesOfString:@"-" withString:@""] lowercaseString];
+    NSString *requestPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
+    struct stat requestStat;
+    if (lstat(requestPath.fileSystemRepresentation, &requestStat) == 0) {
+        if (!S_ISREG(requestStat.st_mode) || requestStat.st_uid != mobile->pw_uid || requestStat.st_gid != mobile->pw_gid ||
+            (requestStat.st_mode & 0777) != 0600)
+            return Failure(@"目标 App 现有清理任务权限校验失败；没有创建新任务。");
+        return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-enqueue",
+                  @"output": @"目标 App 已有一个 Keychain 清理任务等待执行。打开目标 App 后再检查结果。" };
+    }
+    if (errno != ENOENT)
+        return Failure(@"无法安全检查现有清理任务；没有创建新任务。");
+
+    NSDictionary *request = @{ @"bundleIdentifier": bundleID, @"requestID": requestID };
+    if (!WriteMobilePlist(requestPath, request, mobile->pw_uid, mobile->pw_gid))
+        return Failure(@"Keychain 清理任务写入失败；没有清理 App 数据。");
+    NSDictionary *status = @{ @"bundleIdentifier": bundleID, @"requestID": requestID, @"state": @"pending", @"queuedAt": [NSDate date] };
+    if (!WriteMobilePlist(statusPath, status, mobile->pw_uid, mobile->pw_gid)) {
+        unlink(requestPath.fileSystemRepresentation);
+        return Failure(@"共享状态写入失败，已撤销任务；没有清理 App 数据。");
+    }
+    return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-enqueue",
+              @"output": @"已单独排队 Keychain 清理，没有删除 App 数据。下次打开目标 App 后执行，再检查结果。" };
+}
+
 static BOOL ApplyHookProfile(NSString *bundleID, NSDictionary *profile, BOOL global, NSString **message) {
     NSString *validationError = nil;
     if ((!global && !ValidBundleID(bundleID)) || !ValidateHookProfile(profile, &validationError)) {
@@ -1037,6 +1148,11 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     if ([action isEqualToString:@"keychain-clean-status"]) {
         return KeychainCleanupStatus(request[@"bundleID"]);
     }
+    if ([action isEqualToString:@"keychain-enqueue"]) {
+        BOOL confirm = [request[@"confirm"] isKindOfClass:NSNumber.class] && [request[@"confirm"] boolValue];
+        if (!confirm) return Failure(@"单独排队 Keychain 清理必须明确确认。");
+        return QueueKeychainCleanup(request[@"bundleID"]);
+    }
 
     BOOL isGlobalProfile = [action isEqualToString:@"apply-global-profile"];
     if (isGlobalProfile || [action isEqualToString:@"apply-profile"]) {
@@ -1092,7 +1208,7 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     } else if ([action isEqualToString:@"acceptance-iphone12"]) {
         path = JailbreakPath(@"usr/bin/mod-hw-acceptance-iphone12");
     } else {
-        return Failure(@"只允许 status、installed-apps、backup、verify、restore、clean、config-backup、config-restore、keychain-diagnose、diagnose-config、selftest、acceptance-iphone12、keychain-clean-status、hook-status。");
+        return Failure(@"只允许 status、installed-apps、backup、verify、restore、clean、keychain-enqueue、config-backup、config-restore、keychain-diagnose、diagnose-config、selftest、acceptance-iphone12、keychain-clean-status、hook-status。");
     }
 
     if (!path || access(path.fileSystemRepresentation, X_OK) != 0)

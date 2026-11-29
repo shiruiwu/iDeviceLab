@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build29.ipa" in ipa and "CURRENT_PROJECT_VERSION=29" in ipa and
+check("mod_hw_manager_trollstore_build30.ipa" in ipa and "CURRENT_PROJECT_VERSION=30" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build29 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build30 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -87,7 +87,7 @@ if helper_source.is_file():
           "metadataCount" in helper_text,
           "Root Helper checks peer UID/PID and pinned code signature, runs bounded fixed tools, and caps execution/output")
     check(all(token in helper_text for token in (
-          '@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"apply-profile"',
+          '@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"keychain-enqueue"', '@"apply-profile"',
           '@"config-backup"', '@"config-restore"', '@"keychain-diagnose"',
           '@"diagnose-config"', '@"selftest"', '@"acceptance-iphone12"', '@"apply-global-profile"', '@"hook-status')),
           "Root Helper exposes only the declared maintenance allowlist")
@@ -203,7 +203,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 29;" in project, "Manager project build number is 29")
+check("CURRENT_PROJECT_VERSION = 30;" in project, "Manager project build number is 30")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -273,9 +273,14 @@ check("MaintenanceClient.request" in manager and "managerPID" in manager and
       "group.com.idevelab.manager" in manager and "127.0.0.1:18081/maintenance" in manager and
       "X-iDeviceLab-Manager-Token" in manager and "bridgeTokenName" in manager and
       "SecRandomCopyBytes" in manager and 'MaintenanceClient.request(action: "pair")' in manager and "func pairMaintenanceHelper()" in manager and
-      "config-backup" in manager and "keychain-diagnose" in manager and "confirmationDialog" in manager and
+      "config-backup" in manager and "keychain-diagnose" in manager and "keychain-enqueue" in manager and "仅排队 Keychain 清理" in manager and "confirmationDialog" in manager and
       "helperPaired" in manager and "performMaintenance" in manager and "managerContainer" not in manager,
       "Sandboxed Manager uses the explicitly entitled shared App Group token and gates destructive actions behind explicit confirmation")
+check('static NSDictionary *QueueKeychainCleanup(NSString *bundleID)' in helper_text and
+      'WriteMobilePlist(requestPath, request, mobile->pw_uid, mobile->pw_gid)' in helper_text and
+      'WriteMobilePlist(statusPath, status, mobile->pw_uid, mobile->pw_gid)' in helper_text and
+      '没有清理 App 数据' in helper_text,
+      "Keychain retry queues a private Keychain task without clearing the app container")
 check("UIPasteboard.general.string = command" in manager,
       "Manager maintenance commands can be copied for execution in the jailbreak terminal")
 check('Picker("已安装应用", selection: $maintenanceBundleID)' in manager and
@@ -348,7 +353,7 @@ if helper_source.is_file():
     check("LOCAL_PEERPID" in src and "getpeereid" in src and "CS_OPS_CDHASH" in src and
           "CS_VALID" in src and "com.idevelab.manager-cdhash" in src and
           "posix_spawn" in src and "300.0" in src and "ApplyHookProfile" in src and "WriteSecureFile" in src and "UniqueDeviceID" in src and "UniqueDeviceIDData" in src and
-          all(action in src for action in ('@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"config-backup"', '@"config-restore"', '@"keychain-diagnose"', '@"diagnose-config"', '@"selftest"', '@"acceptance-iphone12"', '@"apply-profile"')),
+          all(action in src for action in ('@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"keychain-enqueue"', '@"config-backup"', '@"config-restore"', '@"keychain-diagnose"', '@"diagnose-config"', '@"selftest"', '@"acceptance-iphone12"', '@"apply-profile"')),
           "Root helper authenticates the paired process signature and executes only bounded fixed maintenance commands")
 if pair_source.is_file():
     src = pair_source.read_text()
@@ -362,7 +367,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.22~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.23~alpha11\'' in unified_builder and 'Version: 2.0.23~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -418,7 +423,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.22-alpha11"' in core and 'version 0.3.22-alpha11 pid=' in core,
+    check('@"version": @"0.3.23-alpha11"' in core and 'version 0.3.23-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -472,7 +477,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.22~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.23~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

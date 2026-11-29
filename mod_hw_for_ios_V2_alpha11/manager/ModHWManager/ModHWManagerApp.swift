@@ -633,6 +633,13 @@ struct ContentView: View {
                                 .buttonStyle(.bordered)
                                 .frame(maxWidth: .infinity)
                                 .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty)
+                            Button("仅排队 Keychain 清理") {
+                                pendingMaintenanceAction = "keychain-enqueue"
+                                showMaintenanceConfirmation = true
+                            }
+                            .buttonStyle(.bordered)
+                            .frame(maxWidth: .infinity)
+                            .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty)
                         }
                     }
                     if !maintenanceResult.isEmpty {
@@ -647,11 +654,16 @@ struct ContentView: View {
                 .padding(16)
             }
         }
-        .confirmationDialog("确认深度清理指定应用", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
-            Button("确认清理并自动备份", role: .destructive) { performMaintenance("clean") }
+        .confirmationDialog(pendingMaintenanceAction == "keychain-enqueue" ? "确认仅排队 Keychain 清理" : "确认深度清理指定应用", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
+            Button("确认清空 App 数据并自动备份", role: .destructive) { performMaintenance("clean") }
+                .disabled(pendingMaintenanceAction != "clean")
+            Button("确认仅排队 Keychain 清理", role: .destructive) { performMaintenance("keychain-enqueue") }
+                .disabled(pendingMaintenanceAction != "keychain-enqueue")
             Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
         } message: {
-            Text("此操作将清空所选应用的本地数据容器，并在目标 App 下次启动时删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
+            Text(pendingMaintenanceAction == "keychain-enqueue"
+                 ? "只会排队清理目标 App 私有 application-identifier 组的本机 Keychain 条目，不会清空 App 数据。请完全退出目标 App，再确认；下次启动时执行。"
+                 : "此操作将清空所选应用的本地数据容器，并在目标 App 下次启动时删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
@@ -1216,7 +1228,7 @@ struct ContentView: View {
     private func performMaintenance(_ action: String) {
         let bundleID = maintenanceBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let archive = maintenanceArchiveName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ["backup", "restore", "clean", "keychain-diagnose"].contains(action) && bundleID.isEmpty {
+        if ["backup", "restore", "clean", "keychain-diagnose", "keychain-enqueue"].contains(action) && bundleID.isEmpty {
             maintenanceResult = "请先选择或填写目标应用的 Bundle ID。"
             return
         }
@@ -1242,7 +1254,7 @@ struct ContentView: View {
                     action: action,
                     bundleID: bundleID.isEmpty ? nil : bundleID,
                     archive: archive.isEmpty ? nil : archive,
-                    confirm: ["restore", "clean", "config-restore"].contains(action)
+                    confirm: ["restore", "clean", "config-restore", "keychain-enqueue"].contains(action)
                 )
                 let outputText = (result.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 let errorText = (result.error ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
