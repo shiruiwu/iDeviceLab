@@ -204,6 +204,12 @@ static BOOL ProcessExecutablePath(pid_t pid, char output[4096]) {
     return success;
 }
 
+/*
+ * The normal pairing path is initiated from Manager Settings through the
+ * authenticated Core -> Root Helper socket. The standalone mod-hw-manager-pair
+ * command remains a separate root-terminal fallback, not a requirement for
+ * the in-app pairing action.
+ */
 static BOOL PairManagerProcess(pid_t pid, NSString **message) {
     if (pid <= 1) {
         if (message) *message = @"Manager 进程标识无效。";

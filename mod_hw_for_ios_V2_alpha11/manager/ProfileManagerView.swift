@@ -503,7 +503,7 @@ private var header: some View {
             do {
                 let helperStatus = try await MaintenanceClient.request(action: "status")
                 guard helperStatus.paired == true else {
-                    alertMessage = "Root Helper 尚未与当前管理器配对。请先到「设置 → 高级维护与 iPhone 12 最终验收」复制配对命令并在越狱终端执行。"
+                    alertMessage = "Root Helper 尚未与当前管理器配对。请先到「设置 → 权限助手配对」点击「直接配对权限助手」，成功后再应用配置。"
                     onOperation?("Hook 配置应用", false, alertMessage ?? "")
                     return
                 }

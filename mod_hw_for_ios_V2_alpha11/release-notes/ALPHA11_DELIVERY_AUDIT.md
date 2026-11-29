@@ -208,3 +208,17 @@ This section supersedes any earlier checkpoint above where the same feature is d
 | Manager in-app backup / restore / cleanup execution | Not implemented; current maintenance page documents copyable terminal commands |
 | Manager privileged profile file transfer | Not implemented; profile installation remains manual |
 | Device launchd / localhost / injection / profile isolation | Pending iPhone 12 / iOS 16.2 evidence |
+
+
+## Current Alpha11 source and CI checkpoint (2026-11-30)
+
+The preceding audit sections record the 2026-11-26 baseline and are retained as history. They must not be read as a description of every later source change. The current Alpha11 tree now contains the following additional implementation:
+
+- **In-app Root Helper pairing:** Manager Settings exposes a direct pairing action. `ModHWManagerApp.pairMaintenanceHelper()` sends the `pair` request through Core; the Root Helper checks the running app path, Manager Bundle ID, valid code-signing state and CDHash, then writes the root-owned pin. The standalone `mod-hw-manager-pair` command is a separate terminal fallback, not a prerequisite for the Manager UI flow.
+- **Manager maintenance UI:** the Manager includes app-container backup, backup verification, restore, backup-first cleanup, Hook profile apply, Hook runtime status, Keychain-cleanup status, read-only self-test and iPhone 12 acceptance actions. These are source-level capabilities; their success on iPhone 12 / iOS 16.2 is not asserted without device results.
+- **Global and per-App Hook profiles:** the Hook source selects `/var/mobile/Library/Preferences/com.modhw.ios.profiles/<Bundle-ID>.plist` first, then the global `com.modhw.ios.devices.plist`, then the legacy `/tmp/devices.plist` fallback. The selected profile is loaded at process initialization; a changed file does not hot-reload an already-running target process.
+- **Current build artifacts:** CI produced Manager Build22 (bundle `com.modhw.manager`, iOS 16.0 minimum, arm64), Rootless Hook DEB `com.modhw.ios` 2.0.3~alpha11, Core DEB `com.idevelab.core.alpha11` 0.3.10~alpha11, diagnostics tools DEB `com.modhw.ios.diagnostics` 2.0.0~final6, and unified package `com.idevelab.fullsuite.alpha11` 2.0.3~alpha11. The unified package includes the Hook, Core, Root Helper and maintenance tools; it replaces/conflicts with the corresponding separately packaged components, so it is the one-DEB installation route.
+- **CI evidence:** the Alpha11 package pipeline, Theos tweak pipeline, Core pipeline and Manager pipeline completed successfully for the Alpha11 source snapshot at `a27aae22ab5f5a98f22c08c4397f29e90ec5c6d0`. The active cleanup commit `4f3a6ea3cd55e4ff9e696eda47eaca63f61490e0` leaves every `mod_hw_for_ios_V2_alpha11/` file and active workflow file byte-identical to that built snapshot.
+- **Repository cleanup:** the standalone `JailbreakTestTweak/` sample package and its dedicated workflow were removed from the active Alpha11 branch because they are not part of the mod_hw/iDeviceLab Alpha11 deliverable. The older `iDeviceLab-2.0-source-v2/` tree remains only as a documented legacy/reference source; it is not the Alpha11 build target.
+
+**Still pending:** install the unified DEB and Build22 IPA on the actual iPhone 12 / iOS 16.2 Dopamine Rootless device; verify Core and Root Helper launch; use the Manager UI to pair; confirm global/per-App Hook records in target apps; and exercise backup, restore and cleanup with a disposable test app. CI success is not real-device acceptance.
