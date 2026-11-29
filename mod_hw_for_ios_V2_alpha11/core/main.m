@@ -387,7 +387,8 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"MG.ProductId", @"MG.UniqueChipId", @"MG.ProductType", @"MG.HWModelStr",
         @"MG.WifiAddressData", @"MG.BluetoothAddressData", @"sysctl.hw.machine", @"sysctl.hw.model",
         @"CoreTelephony.PhoneNumber", @"API.IDFA", @"API.IDFV", @"API.UIDevice.batteryLevel",
-        @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE"
+        @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE",
+        @"API.CLLocationManager.location", @"API.CLLocation.coordinate"
     ]];
     if (fieldTestText.length > 4096) return @{ @"ok": @NO, @"error": @"Hook 字段自检报告超出长度限制。" };
     if (fieldTestText.length > 0) {
@@ -522,7 +523,7 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.16-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.17-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -557,7 +558,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.16-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.17-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }

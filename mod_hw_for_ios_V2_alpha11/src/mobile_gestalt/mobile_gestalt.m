@@ -15,6 +15,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#import <CoreLocation/CoreLocation.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #if __arm64e__
@@ -81,7 +82,10 @@ static BOOL gModHWMGCopyMultipleAnswersInstalled = NO;
 static BOOL gModHWSysctlByNameInstalled = NO;
 static BOOL gModHWBatteryHookInstalled = NO;
 static BOOL gModHWMemoryHookInstalled = NO;
+static BOOL gModHWLocationHookInstalled = NO;
 static uint64_t gModHWConfiguredMemoryBytes = 0;
+static CLLocationCoordinate2D gModHWConfiguredCoordinate = {0, 0};
+static BOOL gModHWLocationConfigured = NO;
 static NSDictionary *gModHWFieldTests = nil;
 
 OBJC_EXPORT const char *object_getClassName(id obj);
@@ -1018,6 +1022,25 @@ static uint64_t replace_NSProcessInfoPhysicalMemory(id self, SEL selector) {
   return orig_NSProcessInfoPhysicalMemory ? orig_NSProcessInfoPhysicalMemory(self, selector) : 0;
 }
 
+static id (*orig_CLLocationManagerLocation)(id, SEL) = NULL;
+static id replace_CLLocationManagerLocation(id self, SEL selector) {
+  if (gModHWLocationConfigured) {
+    CLLocation *location = [[CLLocation alloc] initWithCoordinate:gModHWConfiguredCoordinate
+                                                        altitude:0.0
+                                              horizontalAccuracy:5.0
+                                                verticalAccuracy:-1.0
+                                                       timestamp:[NSDate date]];
+    return [location autorelease];
+  }
+  return orig_CLLocationManagerLocation ? orig_CLLocationManagerLocation(self, selector) : nil;
+}
+
+static CLLocationCoordinate2D (*orig_CLLocationCoordinate)(id, SEL) = NULL;
+static CLLocationCoordinate2D replace_CLLocationCoordinate(id self, SEL selector) {
+  if (gModHWLocationConfigured) return gModHWConfiguredCoordinate;
+  return orig_CLLocationCoordinate ? orig_CLLocationCoordinate(self, selector) : kCLLocationCoordinate2DInvalid;
+}
+
 static void hook_test_device_metrics(void) {
   Class deviceClass = objc_getClass("UIDevice");
   if (deviceClass != Nil && [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class]) {
@@ -1030,6 +1053,15 @@ static void hook_test_device_metrics(void) {
     _HookMessage(processInfoClass, "physicalMemory", (void *)replace_NSProcessInfoPhysicalMemory,
                  (void **)&orig_NSProcessInfoPhysicalMemory);
     gModHWMemoryHookInstalled = (orig_NSProcessInfoPhysicalMemory != NULL);
+  }
+  Class locationManagerClass = objc_getClass("CLLocationManager");
+  Class locationClass = objc_getClass("CLLocation");
+  if (gModHWLocationConfigured && locationManagerClass != Nil && locationClass != Nil) {
+    _HookMessage(locationManagerClass, "location", (void *)replace_CLLocationManagerLocation,
+                 (void **)&orig_CLLocationManagerLocation);
+    _HookMessage(locationClass, "coordinate", (void *)replace_CLLocationCoordinate,
+                 (void **)&orig_CLLocationCoordinate);
+    gModHWLocationHookInstalled = (orig_CLLocationManagerLocation != NULL && orig_CLLocationCoordinate != NULL);
   }
 }
 //////////////////////////////////////////////////////////
@@ -1359,6 +1391,31 @@ static NSDictionary *RunHookFieldSelfTest(void) {
 #endif
     }
 
+    NSNumber *latitude = [cf_device[@"Latitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Latitude"] : nil;
+    NSNumber *longitude = [cf_device[@"Longitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Longitude"] : nil;
+    if (latitude && longitude) {
+      Class locationManagerClass = objc_getClass("CLLocationManager");
+      Class locationClass = objc_getClass("CLLocation");
+      if (!gModHWLocationHookInstalled || locationManagerClass == Nil || locationClass == Nil) {
+        results[@"API.CLLocationManager.location"] = @"unavailable";
+        results[@"API.CLLocation.coordinate"] = @"unavailable";
+      } else {
+        gModHWConfiguredCoordinate = CLLocationCoordinate2DMake(latitude.doubleValue, longitude.doubleValue);
+        id manager = [[locationManagerClass alloc] init];
+        CLLocation *actualLocation = ((id (*)(id, SEL))objc_msgSend)(manager, sel_registerName("location"));
+        results[@"API.CLLocationManager.location"] = HookSelfTestResult(actualLocation != nil);
+        if (actualLocation) {
+          CLLocationCoordinate2D actual = ((CLLocationCoordinate2D (*)(id, SEL))objc_msgSend)(actualLocation, sel_registerName("coordinate"));
+          BOOL matches = fabs(actual.latitude - latitude.doubleValue) < 0.000001 &&
+                         fabs(actual.longitude - longitude.doubleValue) < 0.000001;
+          results[@"API.CLLocation.coordinate"] = HookSelfTestResult(matches);
+        } else {
+          results[@"API.CLLocation.coordinate"] = @"fail";
+        }
+        [manager release];
+      }
+    }
+
     NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;
     if (phone.length > 0) {
       void *telephony = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
@@ -1404,9 +1461,17 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
     return;
   }
   dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_NOW);
+  dlopen("/System/Library/Frameworks/CoreLocation.framework/CoreLocation", RTLD_NOW);
   NSNumber *memoryGB = [cf_device[@"MemoryGB"] isKindOfClass:NSNumber.class] ? cf_device[@"MemoryGB"] : nil;
   if (memoryGB.integerValue >= 2 && memoryGB.integerValue <= 16 && (memoryGB.integerValue % 2) == 0)
     gModHWConfiguredMemoryBytes = (uint64_t)memoryGB.unsignedLongLongValue * 1024ULL * 1024ULL * 1024ULL;
+  NSNumber *latitude = [cf_device[@"Latitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Latitude"] : nil;
+  NSNumber *longitude = [cf_device[@"Longitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Longitude"] : nil;
+  if (latitude && longitude && isfinite(latitude.doubleValue) && isfinite(longitude.doubleValue) &&
+      fabs(latitude.doubleValue) <= 90.0 && fabs(longitude.doubleValue) <= 180.0) {
+    gModHWConfiguredCoordinate = CLLocationCoordinate2DMake(latitude.doubleValue, longitude.doubleValue);
+    gModHWLocationConfigured = YES;
+  }
   initGlobalSysCtl();
   MobileGestaltHooker();
   hook_sysctlbyname();

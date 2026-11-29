@@ -420,7 +420,7 @@ struct ProfileManagerView: View {
         } header: {
             Text("环境参数")
         } footer: {
-            Text("这些选项只记录测试场景，不会改变 iOS 的真实设备型号、系统版本、网络或定位。")
+            Text("型号、系统版本和网络选项用于记录测试场景；经纬度会在应用 Hook 后用于目标进程的 CoreLocation 坐标读取，不会改变系统定位设置。")
         }
     }
 
@@ -440,7 +440,7 @@ struct ProfileManagerView: View {
                 randomButton("testIdentifier")
             }
             TextField("测试 UUID", text: binding(\.testIdentifier, profile: profile))
-            Text("应用 Hook 后，目标进程中 UIDevice 电量、NSProcessInfo 物理内存及 hw.memsize 查询会使用这里的值；具体结果可在“检查 Hook”中逐项查看。")
+            Text("应用 Hook 后，目标进程中常见 CoreLocation 坐标读取、UIDevice 电量、NSProcessInfo 物理内存及 hw.memsize 查询会使用这里的值；“检查 Hook”可验证 CLLocationManager.location 和 CLLocation.coordinate。系统定位服务状态及 App 服务器记录不受此配置控制。")
                 .font(.caption).foregroundStyle(.secondary)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack {

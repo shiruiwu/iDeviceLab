@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/time.h>
 #include <time.h>
 #include <stdlib.h>
@@ -506,8 +507,8 @@ static BOOL ValidMACAddress(NSString *value) {
 }
 
 static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) {
-    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 18) {
-        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 18 个字段。";
+    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 24) {
+        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 24 个字段。";
         return NO;
     }
     NSSet *stringKeys = [NSSet setWithArray:@[
@@ -519,9 +520,11 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData"
     ]];
     NSSet *integerKeys = [NSSet setWithArray:@[@"BatteryPercent", @"MemoryGB"]];
+    NSSet *coordinateKeys = [NSSet setWithArray:@[@"Latitude", @"Longitude"]];
     for (id rawKey in profile) {
         if (![rawKey isKindOfClass:NSString.class] ||
-            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey] && ![integerKeys containsObject:rawKey])) {
+            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey] &&
+             ![integerKeys containsObject:rawKey] && ![coordinateKeys containsObject:rawKey])) {
             if (errorMessage) *errorMessage = @"Hook 配置包含未允许的字段。";
             return NO;
         }
@@ -562,6 +565,17 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
             }
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 格式无效。", rawKey];
+                return NO;
+            }
+        } else if ([coordinateKeys containsObject:rawKey]) {
+            if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 必须是数字。", rawKey];
+                return NO;
+            }
+            double number = [value doubleValue];
+            double limit = [rawKey isEqualToString:@"Latitude"] ? 90.0 : 180.0;
+            if (!isfinite(number) || number < -limit || number > limit) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 超出有效经纬度范围。", rawKey];
                 return NO;
             }
         } else if ([integerKeys containsObject:rawKey]) {
