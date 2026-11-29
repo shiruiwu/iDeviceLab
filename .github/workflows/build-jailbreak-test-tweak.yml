@@ -34,8 +34,10 @@ jobs:
           cd JailbreakTestTweak
           bash -n build-deb.sh
           plutil -lint JailbreakTestTweak.plist
-          grep -q 'gEnabled = YES' Tweak.xm
+          grep -q 'JBT-DIAG' Tweak.xm
           grep -q 'com.kuaishou.nebula' Tweak.xm
+          ! grep -q '%hookf' Tweak.xm
+          ! grep -q '%hook ' Tweak.xm
       - name: Build and inspect Rootless DEB
         run: |
           set -euo pipefail
