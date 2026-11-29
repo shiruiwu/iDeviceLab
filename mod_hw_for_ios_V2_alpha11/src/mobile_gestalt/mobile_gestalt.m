@@ -514,7 +514,9 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           NSMutableArray<NSString *> *testTokens = [NSMutableArray array];
           for (NSString *key in [[gModHWFieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
             NSString *result = gModHWFieldTests[key];
-            if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] || [result isEqualToString:@"unavailable"])
+            if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] ||
+                [result isEqualToString:@"unavailable"] || [result isEqualToString:@"no-answer"] ||
+                [result isEqualToString:@"type-mismatch"] || [result isEqualToString:@"value-mismatch"])
               [testTokens addObject:[NSString stringWithFormat:@"%@:%@", key, result]];
           }
           NSString *fieldTests = [testTokens componentsJoinedByString:@","];
@@ -736,11 +738,10 @@ static CFTypeRef DeviceDataFilter(CFTypeRef prop,uint32_t *outTypeCode){
   CFTypeRef return_value = nil;
   return_value = ChooseCallHookedMGCopyAnswer(prop, outTypeCode, false);
   // NSLog(@"hook_key_no:%@=%@",prop, return_value);
-  if (return_value==nil) {
-    return return_value;
-  }
+  if (prop == NULL || CFGetTypeID(prop) != CFStringGetTypeID()) return return_value;
   CFStringRef pkey = CFStringCreateCopy(kCFAllocatorDefault, prop);
   NSString* key = (NSString*)CFBridgingRelease(pkey);
+  if (![key isKindOfClass:NSString.class]) return return_value;
   id aaaaa = [cf_device objectForKey:key];
   if (aaaaa == nil) {
     for (int i = 0; keyMappingTable[i].obfuscatedKey != NULL; ++i) {
@@ -755,6 +756,9 @@ static CFTypeRef DeviceDataFilter(CFTypeRef prop,uint32_t *outTypeCode){
       return return_value;
     }
   }
+  // Some identifier answers are intentionally unavailable from the system
+  // on modern iOS. A configured answer must still be usable in that case.
+  if (return_value == nil) return CFBridgingRetain(aaaaa);
   if (CFGetTypeID(return_value) != CFGetTypeID((__bridge CFTypeRef)aaaaa)){
     // NSLog(@"hook_key_except:%@=%@:%s=%s",prop, return_value, object_getClassName(return_value), object_getClassName(aaaaa));
     return return_value;
@@ -1325,7 +1329,7 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         continue;
       }
       BOOL mappedQuestionFound = NO;
-      NSString *fieldResult = @"fail";
+      NSString *fieldResult = @"no-answer";
       for (int mappingIndex = 0; keyMappingTable[mappingIndex].obfuscatedKey != NULL; ++mappingIndex) {
         const struct tKeyMapping *mapping = &keyMappingTable[mappingIndex];
         if (mapping->key == NULL || strcmp(mapping->key, key.UTF8String) != 0) continue;
@@ -1338,7 +1342,7 @@ static NSDictionary *RunHookFieldSelfTest(void) {
           } else if (CFEqual(actual, (__bridge CFTypeRef)expected)) {
             fieldResult = @"pass";
           } else {
-            fieldResult = @"fail";
+            fieldResult = @"value-mismatch";
           }
           CFRelease(actual);
         }
