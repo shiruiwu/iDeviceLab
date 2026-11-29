@@ -371,7 +371,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.27~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.28~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -481,7 +481,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.27~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.28~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -511,12 +511,11 @@ if app_backup.is_file():
           "App-container backup selects one bundle ID, archives data, and records SHA-256")
     check("Keychain" in src and "App Groups" in src,
           "App-container backup documents excluded system-managed stores")
-    check('[ ! -L "$BACKUP_ROOT" ]' in src and 'BACKUP_OWNER="$(/usr/bin/stat -f' in src and
+    check('[ ! -L "$BACKUP_ROOT" ]' in src and
           'chown root:mobile "$BACKUP_ROOT"' in src and 'chmod 0750 "$BACKUP_ROOT"' in src and
-          'MOBILE_UID="$(id -u mobile' in src and '0|"$MOBILE_UID")' in src and
-          "0:$(id -g mobile):750" in src and
+          '0:$(id -g mobile):750' in src and
           'chmod 0640 "$TMP"' in src and 'chmod 0640 "$MANIFEST_TMP"' in src,
-          "App-container backup safely adopts root- or mobile-owned directories and grants the mobile Core read-only inventory access")
+          "App-container backup normalizes the dedicated directory to root:mobile and grants the mobile Core read-only inventory access")
     check('MANIFEST_TMP="$MANIFEST.tmp.$$"' in src and 'mv "$MANIFEST_TMP" "$MANIFEST"' in src and 'COMMITTED=1' in src,
           "App-container backup commits manifest last and removes incomplete archive pairs")
     check("trap 'cleanup_backup' EXIT" in src and "trap 'exit 130' INT" in src and "trap 'exit 143' TERM" in src,
@@ -558,10 +557,10 @@ if app_cleanup.is_file():
           "DESTRUCTIVE_STARTED=1" in src and "SNAPSHOT_READY=1" in src and
           "cp -Rp \"$SNAPSHOT/.\" \"$MATCH/\"" in src,
           "App cleanup automatically restores its verified pre-clean snapshot after interruption or failure")
-    check('[ ! -L "$SNAPSHOT_ROOT" ]' in src and 'stat -f \'%u\' "$SNAPSHOT_ROOT"' in src and
+    check('[ ! -L "$SNAPSHOT_ROOT" ]' in src and
           'chown root:mobile "$SNAPSHOT_ROOT"' in src and '0:$(id -g mobile):700' in src and
           'chmod 0700 "$SNAPSHOT_ROOT"' in src,
-          "App cleanup safely adopts root- or mobile-owned snapshot storage and rejects symlinks or unexpected owners")
+          "App cleanup normalizes the dedicated snapshot directory to root:mobile and rejects symlinks")
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,

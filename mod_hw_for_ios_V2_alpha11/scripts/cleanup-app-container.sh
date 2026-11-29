@@ -93,13 +93,6 @@ STAMP="$(date '+%Y%m%d-%H%M%S')"
 if [ -L "$SNAPSHOT_ROOT" ]; then fail '清理快照目录不能是符号链接。'; fi
 mkdir -p "$SNAPSHOT_ROOT"
 [ -d "$SNAPSHOT_ROOT" ] && [ ! -L "$SNAPSHOT_ROOT" ] || fail '清理快照目录不安全。'
-SNAPSHOT_OWNER="$(/usr/bin/stat -f '%u' "$SNAPSHOT_ROOT" 2>/dev/null || echo invalid)"
-MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
-[ "$MOBILE_UID" != invalid ] || fail '无法定位 mobile 用户；未创建清理快照。'
-case "$SNAPSHOT_OWNER" in
-  0|"$MOBILE_UID") ;;
-  *) fail '清理快照目录所有者异常；仅接受 root 或 mobile。' ;;
-esac
 chown root:mobile "$SNAPSHOT_ROOT" || fail '无法设置清理快照目录所有者。'
 chmod 0700 "$SNAPSHOT_ROOT"
 [ "$(/usr/bin/stat -f '%u:%g:%Lp' "$SNAPSHOT_ROOT" 2>/dev/null || echo invalid)" = "0:$(id -g mobile):700" ] || fail '无法安全设置清理快照目录为 root:mobile 0700。'

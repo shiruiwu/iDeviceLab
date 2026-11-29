@@ -28,20 +28,14 @@ mkdir -p "$BACKUP_ROOT"
   echo '备份目录不是安全的普通目录。' >&2
   exit 7
 }
-BACKUP_OWNER="$(/usr/bin/stat -f '%u' "$BACKUP_ROOT" 2>/dev/null || echo invalid)"
-MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
-[ "$MOBILE_UID" != invalid ] || {
-  echo '无法定位 mobile 用户；未创建备份。' >&2
+chown root:mobile "$BACKUP_ROOT" || {
+  echo '无法接管备份目录所有权；未创建备份。' >&2
   exit 7
 }
-# Older builds could leave this dedicated directory owned by mobile. Only
-# adopt a real directory owned by root or mobile; reject unexpected owners.
-case "$BACKUP_OWNER" in
-  0|"$MOBILE_UID") ;;
-  *) echo '备份目录所有者异常；仅接受 root 或 mobile，未创建备份。' >&2; exit 7 ;;
-esac
-chown root:mobile "$BACKUP_ROOT"
-chmod 0750 "$BACKUP_ROOT"
+chmod 0750 "$BACKUP_ROOT" || {
+  echo '无法设置备份目录权限；未创建备份。' >&2
+  exit 7
+}
 [ "$(/usr/bin/stat -f '%u:%g:%Lp' "$BACKUP_ROOT" 2>/dev/null || echo invalid)" = "0:$(id -g mobile):750" ] || {
   echo '无法安全设置备份目录为 root:mobile 0750；未创建备份。' >&2
   exit 7
