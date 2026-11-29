@@ -344,7 +344,7 @@ struct ContentView: View {
                     .background(Color.white.opacity(0.96))
                     .clipShape(RoundedRectangle(cornerRadius: 20))
 
-                    Text("维护操作由已配对的 Root Helper 执行；Core 仅提供只读设备信息。清理和还原均保留备份或回滚快照。")
+                    Text("维护操作由已配对的 Root Helper 执行；Core 仅提供只读设备信息。备份与还原是独立工具；立即清理不创建备份。")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.75))
                         .padding(.horizontal, 2)
@@ -607,10 +607,9 @@ struct ContentView: View {
                             cleanupScopeRow("App 安装记录", result: "保留", preserved: true)
                             cleanupScopeRow("iOS 容器注册信息", result: "保留", preserved: true)
                             cleanupScopeRow("系统权限及运行服务", result: "保留", preserved: true)
-                            Text("本地数据按整个 App 容器清理，不支持逐项勾选。只清理保存在 App 私有容器中的文件；系统照片图库、共享容器、App Groups、iCloud 同步数据和服务端记录不在范围内。")
+                            Text("立即清理会直接清空整个 App 私有数据容器，不创建备份或回滚快照。系统照片图库、共享容器、App Groups、iCloud 同步数据和服务端记录不在范围内。")
                                 .font(.footnote).foregroundStyle(.secondary)
-                            Label("清理前自动备份并校验 SHA-256", systemImage: "checkmark.shield.fill").foregroundStyle(.blue)
-                            Label("失败时从清理前快照自动回滚", systemImage: "arrow.uturn.backward.circle.fill").foregroundStyle(.blue)
+                            Label("此操作不可通过清理模块恢复", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             Divider()
                             Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
                                 .font(.footnote).foregroundStyle(.secondary)
@@ -655,7 +654,7 @@ struct ContentView: View {
             }
         }
         .confirmationDialog(pendingMaintenanceAction == "keychain-enqueue" ? "确认仅排队 Keychain 清理" : "确认深度清理指定应用", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
-            Button("确认清空 App 数据并自动备份", role: .destructive) { performMaintenance("clean") }
+            Button("确认清空 App 数据（不备份）", role: .destructive) { performMaintenance("clean") }
                 .disabled(pendingMaintenanceAction != "clean")
             Button("确认仅排队 Keychain 清理", role: .destructive) { performMaintenance("keychain-enqueue") }
                 .disabled(pendingMaintenanceAction != "keychain-enqueue")
@@ -663,7 +662,7 @@ struct ContentView: View {
         } message: {
             Text(pendingMaintenanceAction == "keychain-enqueue"
                  ? "只会排队清理目标 App 私有 application-identifier 组的本机 Keychain 条目，不会清空 App 数据。请完全退出目标 App，再确认；下次启动时执行。"
-                 : "此操作将清空所选应用的本地数据容器，并在目标 App 下次启动时删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
+                 : "此操作会直接删除所选应用私有数据容器中的内容，不创建备份或回滚快照；之后无法通过清理模块恢复。Keychain 私有本机条目会另行排队，在目标 App 下次启动时清理；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
@@ -1019,7 +1018,7 @@ struct ContentView: View {
                     showMaintenanceConfirmation = true
                 }
                 .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty)
-                Text("还原前会先校验所选备份；还原脚本保留回滚快照。清理脚本会先自动备份并校验，再清理目标容器。")
+                Text("还原前会先校验所选备份；还原脚本保留回滚快照。清理脚本直接删除目标容器数据，不创建备份。")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if maintenanceRunning || !maintenanceResult.isEmpty {

@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build30.ipa" in ipa and "CURRENT_PROJECT_VERSION=30" in ipa and "Set :CFBundleVersion 30" in ipa and
+check("mod_hw_manager_trollstore_build31.ipa" in ipa and "CURRENT_PROJECT_VERSION=31" in ipa and "Set :CFBundleVersion 31" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build30 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build31 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -207,7 +207,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 30;" in project, "Manager project build number is 30")
+check("CURRENT_PROJECT_VERSION = 31;" in project, "Manager project build number is 31")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -216,11 +216,12 @@ check('Label("清理中心", systemImage: "sparkles")' in profile_view and
       "onOpenCleanup?()" in profile_view and "showingCleanupModule" in manager and
       'Label("权限助手尚未配对", systemImage: "exclamationmark.triangle.fill")' in manager and
       'Button(maintenanceRunning ? "正在配对…" : "配对 / 更新权限助手")' in manager and
-      "本地数据按整个 App 容器清理，不支持逐项勾选" in manager and
+      "直接清空整个 App 私有数据容器，不创建备份或回滚快照" in manager and
+      "确认清空 App 数据（不备份）" in manager and
       'cleanupScopeRow("App 安装记录", result: "保留"' in manager and
       'cleanupScopeRow("iOS 容器注册信息", result: "保留"' in manager and
       'cleanupScopeRow("系统权限及运行服务", result: "保留"' in manager,
-      "Manager exposes backup-first scoped cleanup and states preserved iOS records and services")
+      "Manager exposes direct no-backup scoped cleanup and states preserved iOS records and services")
 app_entry = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
 check("ZIPFoundation" in project and "weichsel/ZIPFoundation.git" in project and "0.9.20" in project,
       "IPA editor ZIP archive dependency is pinned to the iOS 12+ compatible ZIPFoundation 0.9.20 package")
@@ -371,7 +372,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.28~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.29~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -481,7 +482,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.28~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.29~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -545,29 +546,20 @@ if hook_filter.is_file():
 
 if app_cleanup.is_file():
     src = app_cleanup.read_text()
-    check("mod-hw-app-backup" in src and "mod-hw-app-backup-verify" in src and "cleanup-snapshots" in src and "--confirm" in src and "tar -tvzf" in src,
-          "App cleanup creates and verifies a backup and rollback snapshot before clearing data")
+    check("--confirm" in src and "mod-hw-app-backup" not in src and "mod-hw-app-backup-verify" not in src and "BACKUP_ROOT" not in src and "SNAPSHOT_ROOT" not in src and "不创建备份" in src,
+          "App cleanup clears the selected container directly without archive or rollback prerequisites")
     check('if killall -0 "$EXECUTABLE"' in src and '[ "$KILLALL_STATUS" -eq 1 ]' in src,
           "App cleanup distinguishes a stopped process from a system killall execution error")
-    check('tar -tvzf "$ARCHIVE_PATH" > "$DETAIL_LIST"' in src and "END { exit bad }" in src,
-          "App cleanup propagates archive-listing failures instead of masking them in a pipeline")
-    check('mktemp "$BACKUP_ROOT/.cleanup-archive-list.XXXXXX"' in src and "cleanup_on_exit()" in src,
-          "App cleanup uses a unique temporary archive listing and a centralized exit handler")
-    check("trap 'exit 130' INT" in src and "trap 'exit 143' TERM" in src and
-          "DESTRUCTIVE_STARTED=1" in src and "SNAPSHOT_READY=1" in src and
-          "cp -Rp \"$SNAPSHOT/.\" \"$MATCH/\"" in src,
-          "App cleanup automatically restores its verified pre-clean snapshot after interruption or failure")
-    check('[ ! -L "$SNAPSHOT_ROOT" ]' in src and
-          'chown root:mobile "$SNAPSHOT_ROOT"' in src and '0:$(id -g mobile):700' in src and
-          'chmod 0700 "$SNAPSHOT_ROOT"' in src,
-          "App cleanup normalizes the dedicated snapshot directory to root:mobile and rejects symlinks")
+    check('find "$MATCH" -mindepth 1 -maxdepth 1 ! -name' in src and 'MCMMetadataIdentifier' in src and '清理后仍有本地数据项目' in src,
+          "App cleanup preserves and validates the MCM marker while verifying the data container is empty")
+    check("queue_keychain_cleanup()" in src and "Keychain 私有条目已排队" in src and
+          "Keychain 清理未能排队；本地容器已清理" in src,
+          "App cleanup reports local-data success separately from Keychain queue failure")
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
-    check("REMAINING=" in src and "清理后仍有未删除项目" in src,
-          "App cleanup verifies the container is empty except for its required MCM registration marker")
     check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in src and
           '<key>state</key><string>pending</string>' in src and 'chmod 0600 "$STATUS_TMP"' in src,
-          "App cleanup publishes a mobile-readable pending Keychain status record")
+          "App cleanup publishes a mobile-readable pending Keychain status record after clearing local data")
 
 helper_source = (ROOT / "core/maintenance_helper.m").read_text()
 core_source = (ROOT / "core/main.m").read_text()
