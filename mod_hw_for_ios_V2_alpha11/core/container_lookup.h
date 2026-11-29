@@ -5,40 +5,60 @@
 #import <sys/stat.h>
 #include <stdio.h>
 
-// Resolve exactly one installed app's data container through iOS's container
-// registry. Never enumerate the protected Data/Application directory.
+// Resolve an installed app's data container through LaunchServices first, then
+// MobileContainerManager as a compatibility fallback. Never enumerate the
+// protected Data/Application directory.
 static NSString *ResolveAppDataContainer(NSString *bundleID, NSString **diagnostic) {
     if (![bundleID isKindOfClass:NSString.class] || bundleID.length < 3 ||
         [bundleID containsString:@"/"] || [bundleID containsString:@".."])
         { if (diagnostic) *diagnostic = @"Bundle ID 无效。"; return nil; }
 
-    const char *framework = "/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager";
-    void *handle = dlopen(framework, RTLD_NOW | RTLD_GLOBAL);
-    if (!handle) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"无法加载系统容器注册服务：%s", dlerror() ?: "未知错误"];
+    NSString *lookupFailure = nil;
+    NSURL *url = nil;
+    const char *launchServices = "/System/Library/Frameworks/MobileCoreServices.framework/MobileCoreServices";
+    if (dlopen(launchServices, RTLD_NOW | RTLD_GLOBAL)) {
+        Class proxyClass = NSClassFromString(@"LSApplicationProxy");
+        SEL lookupSelector = NSSelectorFromString(@"applicationProxyForIdentifier:");
+        if (proxyClass && [proxyClass respondsToSelector:lookupSelector]) {
+            id (*lookupProxy)(id, SEL, id) = (void *)objc_msgSend;
+            id proxy = lookupProxy(proxyClass, lookupSelector, bundleID);
+            SEL dataURLSelector = NSSelectorFromString(@"dataContainerURL");
+            if (proxy && [proxy respondsToSelector:dataURLSelector]) {
+                id (*getDataURL)(id, SEL) = (void *)objc_msgSend;
+                id candidate = getDataURL(proxy, dataURLSelector);
+                if ([candidate isKindOfClass:NSURL.class]) url = candidate;
+            }
+        }
+    }
+    if (!url) {
+        const char *framework = "/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager";
+        void *handle = dlopen(framework, RTLD_NOW | RTLD_GLOBAL);
+        if (handle) {
+            Class containerClass = NSClassFromString(@"MCMAppDataContainer");
+            SEL selector = NSSelectorFromString(@"containerWithIdentifier:createIfNecessary:existed:error:");
+            if (containerClass && [containerClass respondsToSelector:selector]) {
+                BOOL existed = NO;
+                NSError *error = nil;
+                id (*lookup)(id, SEL, id, BOOL, BOOL *, NSError **) = (void *)objc_msgSend;
+                id container = lookup(containerClass, selector, bundleID, NO, &existed, &error);
+                SEL urlSelector = NSSelectorFromString(@"url");
+                if (container && existed && [container respondsToSelector:urlSelector]) {
+                    id (*getURL)(id, SEL) = (void *)objc_msgSend;
+                    id candidate = getURL(container, urlSelector);
+                    if ([candidate isKindOfClass:NSURL.class]) url = candidate;
+                }
+                if (!url) lookupFailure = [NSString stringWithFormat:@"MCM 查询失败：%@。", error.localizedDescription ?: @"未返回已存在的容器"];
+            } else {
+                lookupFailure = @"MCM 查询接口不可用。";
+            }
+        } else {
+            lookupFailure = [NSString stringWithFormat:@"无法加载 MCM：%s。", dlerror() ?: "未知错误"];
+        }
+    }
+    if (!url) {
+        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"LaunchServices 未返回目标 App 的 dataContainerURL；%@", lookupFailure ?: @"未找到已安装 App 容器"];
         return nil;
     }
-    Class containerClass = NSClassFromString(@"MCMAppDataContainer");
-    SEL selector = NSSelectorFromString(@"containerWithIdentifier:createIfNecessary:existed:error:");
-    if (!containerClass || ![containerClass respondsToSelector:selector]) {
-        if (diagnostic) *diagnostic = @"系统容器注册服务不提供 MCMAppDataContainer 查询接口。";
-        return nil;
-    }
-    BOOL existed = NO;
-    NSError *error = nil;
-    id (*lookup)(id, SEL, id, BOOL, BOOL *, NSError **) = (void *)objc_msgSend;
-    id container = lookup(containerClass, selector, bundleID, NO, &existed, &error);
-    if (!container || !existed) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"系统容器注册表未返回已存在的目标 App 容器：%@。", error.localizedDescription ?: @"未找到或 App 尚未完成首次启动"];
-        return nil;
-    }
-    SEL urlSelector = NSSelectorFromString(@"url");
-    if (![container respondsToSelector:urlSelector]) {
-        if (diagnostic) *diagnostic = @"系统返回的容器对象没有路径接口。";
-        return nil;
-    }
-    id (*getURL)(id, SEL) = (void *)objc_msgSend;
-    NSURL *url = getURL(container, urlSelector);
     NSString *path = [[url path] stringByStandardizingPath];
     NSString *prefix = @"/var/mobile/Containers/Data/Application/";
     if (![url isKindOfClass:NSURL.class] || ![path hasPrefix:prefix] ||
@@ -66,7 +86,7 @@ static NSString *ResolveAppDataContainer(NSString *bundleID, NSString **diagnost
         if (diagnostic) *diagnostic = @"容器元数据 Bundle ID 与目标不符，已拒绝清理。";
         return nil;
     }
-    if (diagnostic) *diagnostic = [NSString stringWithFormat:@"系统容器注册表已按 Bundle ID 定点解析并校验：%@。", uuid];
+    if (diagnostic) *diagnostic = [NSString stringWithFormat:@"已按 Bundle ID 定点解析并校验 App 数据容器：%@。", uuid];
     return path;
 }
 
