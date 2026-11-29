@@ -2,7 +2,7 @@ name: Build JailbreakTestTweak DEB
 on:
   workflow_dispatch:
   push:
-    branches: [jailbreak-test-diagnostics]
+    branches: [jailbreak-test-diagnostics, codex/jbt-manager-compat]
     paths:
       - 'JailbreakTestTweak/**'
       - '.github/workflows/build-jailbreak-test-tweak.yml'
@@ -14,8 +14,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: jailbreak-test-diagnostics
       - name: Install build tools
         run: brew install ldid dpkg
       - name: Install Theos and SDK

@@ -58,6 +58,20 @@ static BOOL MatchURLScheme(NSString *scheme) {
         containsObject:scheme.lowercaseString];
 }
 
+static BOOL IsProfileManagerLoaded(void) {
+    uint32_t imageCount = _dyld_image_count();
+    for (uint32_t index = 0; index < imageCount; index++) {
+        const char *rawPath = _dyld_get_image_name(index);
+        if (!rawPath) continue;
+        NSString *path = [NSString stringWithUTF8String:rawPath];
+        if ([path rangeOfString:@"mod_hw_for_ios.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+            [path rangeOfString:@"idevelab_profile_hook.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 static BOOL IsSuspiciousProcess(const char *rawName) {
     if (!rawName) return NO;
     NSString *name = [NSString stringWithUTF8String:rawName];
@@ -262,6 +276,11 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
         NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
         gEnabled = [config[@"enabled"] boolValue];
+        if (IsProfileManagerLoaded()) {
+            Record(@"module", @"JailbreakTestTweak", @"profile-manager-present-hooks-skipped");
+            NSLog(@"[JBT] Profile manager detected; skipping JBT hooks to preserve manager behavior.");
+            return;
+        }
         %init(JBTObjC);
         %init;
         Record(@"module", @"JailbreakTestTweak", gEnabled ? @"test-hooks-enabled" : @"observe-only");
