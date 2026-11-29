@@ -51,7 +51,7 @@ final class ReportModel: ObservableObject {
         }
     }
 
-    var exportURL: URL? {
+    var isInjected: Bool { report?.events?.contains(where: { $0.kind == "module" }) ?? false }\n\n    var exportURL: URL? {
         guard let report, let data = try? JSONEncoder().encode(report) else { return nil }
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("JailbreakTest-report.json")
         do { try data.write(to: url); return url } catch { return nil }
@@ -86,7 +86,7 @@ struct ContentView: View {
                             Text(model.report == nil ? "尚未取得注入报告" : "已收到目标进程报告")
                                 .font(.subheadline.weight(.medium))
                         }.padding(.top, 5)
-                        Text(model.report?.mode ?? "等待目标 App 启动并产生记录")
+                        Text(model.isInjected ? (model.report?.mode ?? "已加载") : "请启动目标 App，等待 Tweak 加载并刷新")
                             .font(.caption).foregroundStyle(.secondary)
                     }.padding(.vertical, 5)
                 }

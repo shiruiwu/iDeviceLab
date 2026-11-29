@@ -35,7 +35,7 @@ int main(void) {
             int f = open(REPORT, O_RDONLY);
             if (f < 0) reply(client, 200, "OK", "{\"bundleID\":\"com.kuaishou.nebula\",\"mode\":\"waiting\",\"events\":[]}");
             else {
-                char buf[65536]; ssize_t n = read(f, buf, sizeof(buf)-1); close(f);
+                char buf[1048576]; ssize_t n = read(f, buf, sizeof(buf)-1); close(f);
                 if (n < 0) reply(client, 500, "Error", "{\"error\":\"read_failed\"}");
                 else { buf[n] = 0; reply(client, 200, "OK", buf); }
             }
