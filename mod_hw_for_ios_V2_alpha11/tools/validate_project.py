@@ -111,6 +111,7 @@ check(all("mod-hw-container-path" in (ROOT / "scripts" / f).read_text() and 'for
 queue_script = ROOT / "scripts/queue-keychain-cleanup.sh"
 check(queue_script.is_file() and '"$RESOLVER" "$BUNDLE_ID"' in queue_script.read_text() and
       '"$RESOLVER" --executable "$BUNDLE_ID"' in queue_script.read_text() and
+      'chown "$MOBILE_UID:$MOBILE_GID" "$LIBRARY"' in queue_script.read_text() and
       'chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_DIR"' in queue_script.read_text() and
       '状态文件类型不安全' in queue_script.read_text(),
       "Keychain queue resolves the same registered container and repairs only its dedicated status directory")

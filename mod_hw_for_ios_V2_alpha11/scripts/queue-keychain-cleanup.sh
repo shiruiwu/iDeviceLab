@@ -40,6 +40,8 @@ LIBRARY="$CONTAINER/Library"
 CACHE_DIR="$LIBRARY/Caches"
 if [ -L "$LIBRARY" ] || { [ -e "$LIBRARY" ] && [ ! -d "$LIBRARY" ]; }; then fail '目标 App Library 路径不安全；没有排队。'; fi
 mkdir -p "$CACHE_DIR" || fail '无法准备目标 App 请求目录；没有排队。'
+[ -d "$LIBRARY" ] && [ ! -L "$LIBRARY" ] || fail '目标 App Library 目录类型不安全；没有排队。'
+chown "$MOBILE_UID:$MOBILE_GID" "$LIBRARY" && chmod 0700 "$LIBRARY" || fail '无法恢复目标 App Library 目录权限；没有排队。'
 [ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] || fail '目标 App 请求目录类型不安全；没有排队。'
 chown "$MOBILE_UID:$MOBILE_GID" "$CACHE_DIR" && chmod 0700 "$CACHE_DIR" || fail '无法设置目标 App 请求目录权限；没有排队。'
 
