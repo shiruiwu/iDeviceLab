@@ -115,6 +115,8 @@ check(queue_script.is_file() and '"$RESOLVER" "$BUNDLE_ID"' in queue_script.read
       'chown "$MOBILE_UID:$MOBILE_GID" "$LIBRARY"' in queue_script.read_text() and
       '.modhw-keychain-clean.request.plist' in queue_script.read_text() and
       '.modhw-keychain-clean.result.plist' in queue_script.read_text() and
+      'OD_TOOL="$SCRIPT_DIR/od"' in queue_script.read_text() and
+      '/usr/bin/od' not in queue_script.read_text() and
       'STATUS_DIR' not in queue_script.read_text() and
       '请求文件类型不安全' in queue_script.read_text() and '结果文件类型不安全' in queue_script.read_text(),
       "Keychain queue stores the request beside the target app result and avoids global status-directory ownership")
@@ -383,7 +385,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.28~alpha11\'' in unified_builder and 'Version: 2.0.34~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.28~alpha11\'' in unified_builder and 'Version: 2.0.35~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -494,7 +496,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.34~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.35~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

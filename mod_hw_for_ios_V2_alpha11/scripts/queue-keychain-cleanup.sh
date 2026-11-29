@@ -31,6 +31,9 @@ MARKER="$CONTAINER/.com.apple.mobile_container_manager.metadata.plist"
 MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
 MOBILE_GID="$(id -g mobile 2>/dev/null || echo invalid)"
 [ "$MOBILE_UID" != invalid ] && [ "$MOBILE_GID" != invalid ] || fail '无法定位 mobile 账户；没有排队。'
+OD_TOOL="$SCRIPT_DIR/od"
+[ -x "$OD_TOOL" ] || OD_TOOL="$(command -v od 2>/dev/null || true)"
+[ -n "$OD_TOOL" ] && [ -x "$OD_TOOL" ] || fail '找不到 rootless bootstrap 中的 od 工具；没有排队。'
 
 LIBRARY="$CONTAINER/Library"
 CACHE_DIR="$LIBRARY/Caches"
@@ -65,13 +68,13 @@ if [ -e "$REQUEST_PATH" ] || [ -L "$REQUEST_PATH" ]; then
     fi
   fi
 else
-  REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+  REQUEST_ID="$("$OD_TOOL" -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
   [ "${#REQUEST_ID}" -eq 32 ] || fail '无法生成安全请求标识；没有排队。'
 fi
 
 umask 077
 if [ "$REQUEST_EXISTS" -eq 0 ]; then
-  REQUEST_TMP="$REQUEST_PATH.tmp.$(/usr/bin/od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+  REQUEST_TMP="$REQUEST_PATH.tmp.$("$OD_TOOL" -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
   if ! (set -C; cat > "$REQUEST_TMP") <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
