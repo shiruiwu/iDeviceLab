@@ -561,7 +561,7 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
             } else if ([rawKey isEqualToString:@"PhoneNumber"]) {
                 NSString *digits = [[text componentsSeparatedByCharactersInSet:
                     [[NSCharacterSet decimalDigitCharacterSet] invertedSet]] componentsJoinedByString:@""];
-                NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"+()- ."];
+                NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"0123456789+()- ."];
                 valid = digits.length >= 3 && digits.length <= 20 &&
                     [text rangeOfCharacterFromSet:[allowed invertedSet]].location == NSNotFound;
             } else if ([rawKey isEqualToString:@"Language"]) {
