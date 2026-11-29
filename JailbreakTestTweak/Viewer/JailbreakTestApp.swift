@@ -153,7 +153,7 @@ struct ContentView: View {
                     }.disabled(model.loading)
                 }
             }
-            .task { await model.refresh() }
+            .task {\n                while !Task.isCancelled {\n                    await model.refresh()\n                    try? await Task.sleep(nanoseconds: 2_000_000_000)\n                }\n            }
             .refreshable { await model.refresh() }
         }
     }
