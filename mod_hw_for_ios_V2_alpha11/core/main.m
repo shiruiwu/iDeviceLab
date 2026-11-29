@@ -415,6 +415,25 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     if (![timeScanner scanDouble:&timestamp] || !timeScanner.isAtEnd || timestamp <= 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态时间无效。" };
 
+    NSString *keychainToken = HookReportValue(components, @"keychain");
+    NSDictionary *keychainStatus = nil;
+    if (keychainToken.length > 0) {
+        if (keychainToken.length != 34 || [keychainToken characterAtIndex:32] != '-' ||
+            ([keychainToken characterAtIndex:33] != '0' && [keychainToken characterAtIndex:33] != '1'))
+            return @{ @"ok": @NO, @"error": @"Keychain 清理回报格式无效。" };
+        NSString *requestID = [keychainToken substringToIndex:32];
+        NSCharacterSet *invalidRequestID = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
+        if ([requestID rangeOfCharacterFromSet:invalidRequestID].location != NSNotFound)
+            return @{ @"ok": @NO, @"error": @"Keychain 清理任务编号无效。" };
+        keychainStatus = @{
+            @"bundleIdentifier": bundleID,
+            @"requestID": requestID,
+            @"state": @"completed",
+            @"success": @([keychainToken characterAtIndex:33] == '1'),
+            @"completedAt": [NSDate dateWithTimeIntervalSince1970:timestamp]
+        };
+    }
+
     struct passwd *mobile = getpwnam("mobile");
     if (!mobile) return @{ @"ok": @NO, @"error": @"无法定位 mobile 用户。" };
     NSString *directory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
@@ -426,10 +445,15 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         directoryStat.st_uid != mobile->pw_uid || chmod(directory.fileSystemRepresentation, 0700) != 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态目录权限检查失败。" };
     NSString *path = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"];
+    NSString *keychainPath = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
     struct stat existing;
     if (lstat(path.fileSystemRepresentation, &existing) == 0 &&
         (!S_ISREG(existing.st_mode) || existing.st_uid != mobile->pw_uid))
         return @{ @"ok": @NO, @"error": @"现有 Hook 状态文件类型或所有者不安全。" };
+    struct stat keychainExisting;
+    if (keychainStatus && lstat(keychainPath.fileSystemRepresentation, &keychainExisting) == 0 &&
+        (!S_ISREG(keychainExisting.st_mode) || keychainExisting.st_uid != mobile->pw_uid))
+        return @{ @"ok": @NO, @"error": @"现有 Keychain 状态文件类型或所有者不安全。" };
 
     NSDictionary *status = @{
         @"bundleIdentifier": bundleID,
@@ -443,44 +467,13 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"processID": @(pid),
         @"timestamp": [NSDate dateWithTimeIntervalSince1970:timestamp]
     };
+    if (keychainStatus && ![keychainStatus writeToFile:keychainPath atomically:YES])
+        return @{ @"ok": @NO, @"error": @"Keychain 清理结果写入共享状态失败。" };
+    if (keychainStatus && chmod(keychainPath.fileSystemRepresentation, 0600) != 0)
+        return @{ @"ok": @NO, @"error": @"Keychain 清理结果权限设置失败。" };
     if (![status writeToFile:path atomically:YES] || chmod(path.fileSystemRepresentation, 0600) != 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态写入失败。" };
     return @{ @"ok": @YES, @"action": @"hook-report", @"bundleIdentifier": bundleID };
-}
-
-static NSDictionary *StoreKeychainCleanupReport(NSString *target) {
-    NSURLComponents *components = [NSURLComponents componentsWithString:[@"http://127.0.0.1" stringByAppendingString:target]];
-    NSString *bundleID = HookReportValue(components, @"bundleID");
-    NSString *requestID = HookReportValue(components, @"requestID");
-    NSString *successText = HookReportValue(components, @"success");
-    NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet];
-    NSCharacterSet *invalidRequestID = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
-    if (![bundleID isKindOfClass:NSString.class] || bundleID.length == 0 || bundleID.length > 255 ||
-        [bundleID hasPrefix:@"."] || [bundleID hasSuffix:@"."] || [bundleID containsString:@".."] ||
-        [bundleID rangeOfCharacterFromSet:invalid].location != NSNotFound ||
-        ![requestID isKindOfClass:NSString.class] || requestID.length != 32 ||
-        [requestID rangeOfCharacterFromSet:invalidRequestID].location != NSNotFound ||
-        ![successText isKindOfClass:NSString.class] ||
-        (![successText isEqualToString:@"0"] && ![successText isEqualToString:@"1"]))
-        return @{ @"ok": @NO, @"error": @"Keychain 清理状态字段无效。" };
-    struct passwd *mobile = getpwnam("mobile");
-    if (!mobile) return @{ @"ok": @NO, @"error": @"无法定位 mobile 用户。" };
-    NSString *directory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
-    NSString *path = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
-    struct stat directoryStat, existing;
-    if (lstat(directory.fileSystemRepresentation, &directoryStat) != 0 || !S_ISDIR(directoryStat.st_mode) ||
-        directoryStat.st_uid != mobile->pw_uid || (directoryStat.st_mode & 0777) != 0700 ||
-        (lstat(path.fileSystemRepresentation, &existing) == 0 && (!S_ISREG(existing.st_mode) || existing.st_uid != mobile->pw_uid)))
-        return @{ @"ok": @NO, @"error": @"Keychain 清理状态文件权限检查失败。" };
-    NSDictionary *prior = [NSDictionary dictionaryWithContentsOfFile:path];
-    if (prior && (![prior isKindOfClass:NSDictionary.class] || ![prior[@"bundleIdentifier"] isEqualToString:bundleID] ||
-        ([prior[@"state"] isEqualToString:@"pending"] && ![prior[@"requestID"] isEqualToString:requestID])))
-        return @{ @"ok": @NO, @"error": @"Keychain 回报与当前待处理任务不匹配，已忽略。" };
-    NSDictionary *record = @{@"bundleIdentifier": bundleID, @"requestID": requestID,
-        @"state": @"completed", @"success": @([successText isEqualToString:@"1"]), @"completedAt": [NSDate date]};
-    if (![record writeToFile:path atomically:YES] || chmod(path.fileSystemRepresentation, 0600) != 0)
-        return @{ @"ok": @NO, @"error": @"Keychain 清理状态写入失败。" };
-    return @{ @"ok": @YES, @"action": @"keychain-clean-report" };
 }
 
 static NSDictionary *ReadSafeModelProfile(NSString *path, BOOL requireRootOwnership, gid_t mobileGID) {
@@ -572,15 +565,13 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
     }
     if ([path isEqualToString:@"/hook-report"] && [method isEqualToString:@"GET"])
         return StoreHookRuntimeReport(target);
-    if ([path isEqualToString:@"/keychain-report"] && [method isEqualToString:@"GET"])
-        return StoreKeychainCleanupReport(target);
     if ([path isEqualToString:@"/hook-model"] && [method isEqualToString:@"GET"])
         return HookModelConfiguration(target);
     if (![method isEqualToString:@"GET"]) {
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.20-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.21-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -615,7 +606,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.20-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.21-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }
@@ -666,7 +657,6 @@ int main(void) {
                                      [path isEqualToString:@"/profiles"] ||
                                      [path isEqualToString:@"/backups"];
                         known = known || [path isEqualToString:@"/hook-report"];
-                        known = known || [path isEqualToString:@"/keychain-report"];
                         known = known || [path isEqualToString:@"/hook-model"];
                         NSString *bridgeToken = HTTPHeaderValue(lines, @"X-iDeviceLab-Manager-Token");
                         NSDictionary *result = ProcessRequest(method, target, bridgeToken);
