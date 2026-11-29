@@ -18,7 +18,6 @@
 static NSString * const kTarget = @"com.kuaishou.nebula";
 static NSString * const kConfig = @"/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist";
 static BOOL gEnabled = NO;
-static __thread BOOL gWriting = NO;
 static uint32_t gLastImageCount = UINT32_MAX;
 
 static BOOL MatchPath(NSString *path) {
@@ -73,17 +72,6 @@ static BOOL IsSuspiciousProcess(const char *rawName) {
     return NO;
 }
 
-static BOOL SendAll(int fd, const void *bytes, size_t length) {
-    const uint8_t *cursor = (const uint8_t *)bytes;
-    while (length > 0) {
-        ssize_t sent = send(fd, cursor, length, 0);
-        if (sent < 0 && errno == EINTR) continue;
-        if (sent <= 0) return NO;
-        cursor += sent;
-        length -= (size_t)sent;
-    }
-    return YES;
-}
 
 /*
  * The target app is sandboxed. It cannot reliably write into /var/mobile/Library/Logs.
