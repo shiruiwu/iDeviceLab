@@ -1313,7 +1313,7 @@ static NSDictionary *RunHookFieldSelfTest(void) {
     NSArray<NSString *> *gestaltFields = @[
       @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
       @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"UniqueDeviceIDData",
-      @"ProductId", @"UniqueChipId", @"ProductType", @"HWModelStr",
+      @"ProductType", @"HWModelStr",
       @"WifiAddressData", @"BluetoothAddressData"
     ];
     for (NSString *key in gestaltFields) {
@@ -1324,13 +1324,30 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         results[testKey] = @"unavailable";
         continue;
       }
-      CFStringRef question = CFStringCreateWithCString(kCFAllocatorDefault, key.UTF8String, kCFStringEncodingUTF8);
-      CFTypeRef actual = question ? copyAnswer(question) : NULL;
-      BOOL matches = actual && CFGetTypeID(actual) == CFGetTypeID((__bridge CFTypeRef)expected) &&
-                     CFEqual(actual, (__bridge CFTypeRef)expected);
-      results[testKey] = HookSelfTestResult(matches);
-      if (actual) CFRelease(actual);
-      if (question) CFRelease(question);
+      BOOL mappedQuestionFound = NO;
+      NSString *fieldResult = @"fail";
+      for (int mappingIndex = 0; keyMappingTable[mappingIndex].obfuscatedKey != NULL; ++mappingIndex) {
+        const struct tKeyMapping *mapping = &keyMappingTable[mappingIndex];
+        if (mapping->key == NULL || strcmp(mapping->key, key.UTF8String) != 0) continue;
+        mappedQuestionFound = YES;
+        CFStringRef question = CFStringCreateWithCString(kCFAllocatorDefault, mapping->obfuscatedKey, kCFStringEncodingUTF8);
+        CFTypeRef actual = question ? copyAnswer(question) : NULL;
+        if (actual) {
+          if (CFGetTypeID(actual) != CFGetTypeID((__bridge CFTypeRef)expected)) {
+            fieldResult = @"type-mismatch";
+          } else if (CFEqual(actual, (__bridge CFTypeRef)expected)) {
+            fieldResult = @"pass";
+          } else {
+            fieldResult = @"fail";
+          }
+          CFRelease(actual);
+        }
+        if (question) CFRelease(question);
+        if ([fieldResult isEqualToString:@"pass"]) break;
+      }
+      // ProductId and UniqueChipId are IOKit properties, not MobileGestalt
+      // questions; only report fields with a known MG mapping here.
+      if (mappedQuestionFound) results[testKey] = fieldResult;
     }
 
     for (NSArray<NSString *> *mapping in @[

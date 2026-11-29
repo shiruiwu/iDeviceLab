@@ -171,6 +171,7 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "API.CLLocationManager.location" in gestalt_source and "API.CLLocation.coordinate" in gestalt_source and
       'results[@"API.UIDevice.batteryLevel"] = @"not-configured"' in gestalt_source and
       'results[@"API.CLLocation.coordinate"] = @"not-configured"' in gestalt_source and
+      "mapping->obfuscatedKey" in gestalt_source and 'fieldResult = @"type-mismatch"' in gestalt_source and
       "hw.memsize" in gestalt_source and "sysctl.HW_MEMSIZE" in gestalt_source and
       "API.UIDevice.batteryLevel" in gestalt_source and "API.NSProcessInfo.physicalMemory" in gestalt_source and
       "gModHWFieldTests" in gestalt_source and
@@ -344,7 +345,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.18~alpha11\'' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.19~alpha11\'' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -400,7 +401,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.18-alpha11"' in core and 'version 0.3.18-alpha11 pid=' in core,
+    check('@"version": @"0.3.19-alpha11"' in core and 'version 0.3.19-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -454,7 +455,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.15~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.16~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
