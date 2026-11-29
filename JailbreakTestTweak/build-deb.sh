@@ -13,10 +13,10 @@ STAGE="$ROOT/.package-stage"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 dpkg-deb -x "$TWEAK_DEB" "$STAGE"
 dpkg-deb -e "$TWEAK_DEB" "$STAGE/DEBIAN"
-mkdir -p "$STAGE/var/jb/usr/bin" "$STAGE/var/jb/Library/LaunchDaemons" "$STAGE/Applications"
+mkdir -p "$STAGE/var/jb/usr/bin" "$STAGE/var/jb/Library/LaunchDaemons" "$STAGE/var/jb/Applications"
 install -m 0755 "$ROOT/bin/jbt-report" "$STAGE/var/jb/usr/bin/jbt-report"
 install -m 0644 "$ROOT/ReportServer/com.idevelab.jbt-reportd.plist" "$STAGE/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist"
-cp -R "$APP" "$STAGE/Applications/JailbreakTest.app"
+cp -R "$APP" "$STAGE/var/jb/Applications/JailbreakTest.app"
 if command -v ldid >/dev/null 2>&1; then
   ldid -S "$STAGE/Applications/JailbreakTest.app/JailbreakTest"
 fi

@@ -13,7 +13,7 @@ chown mobile:mobile "$CFG" 2>/dev/null || true
 chmod 0600 "$CFG"
 fi
 if command -v uicache >/dev/null 2>&1; then
-  uicache -p /Applications/JailbreakTest.app >/dev/null 2>&1 || true
+  uicache -p /var/jb/Applications/JailbreakTest.app >/dev/null 2>&1 || true
 fi
 PLIST=/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist
 if [ -f "$PLIST" ]; then
