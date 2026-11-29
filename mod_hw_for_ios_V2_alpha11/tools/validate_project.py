@@ -28,12 +28,14 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build35.ipa" in ipa and "CURRENT_PROJECT_VERSION=35" in ipa and "Set :CFBundleVersion 35" in ipa and
+check("mod_hw_manager_trollstore_build36.ipa" in ipa and "CURRENT_PROJECT_VERSION=36" in ipa and "Set :CFBundleVersion 36" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build35 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build36 keeps the standard sandbox and App Group required by Core authentication")
 check(backup_module_path.is_file() and "struct BackupRestoreModule: View" in backup_module and
-      'dashboardTile("备份与还原"' in manager and "BackupRestoreModule(" in manager and
-      "BackupRestoreModule.swift" in project and "CURRENT_PROJECT_VERSION = 35;" in project,
+      'onOpenBackupRestore: { showingBackupRestoreModule = true }' in manager and
+      'onOpenBackupRestore?()' in (ROOT / "manager/ProfileManagerView.swift").read_text() and
+      'Label("备份与还原"' in (ROOT / "manager/ProfileManagerView.swift").read_text() and
+      "BackupRestoreModule(" in manager and "BackupRestoreModule.swift" in project and "CURRENT_PROJECT_VERSION = 36;" in project,
       "Standalone Backup and Restore module is included in the production Manager dashboard")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
@@ -225,7 +227,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 35;" in project, "Manager project build number is 35")
+check("CURRENT_PROJECT_VERSION = 36;" in project, "Manager project build number is 36")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()

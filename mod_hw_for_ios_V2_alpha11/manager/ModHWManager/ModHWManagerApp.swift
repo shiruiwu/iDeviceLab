@@ -134,10 +134,13 @@ struct ContentView: View {
     @State private var operationRecords: [MaintenanceRecord] = []
     @State private var recordFilter = "全部"
     @State private var showingCleanupModule = false
+    @State private var showingBackupRestoreModule = false
 
     var body: some View {
         Group {
-            if showingCleanupModule {
+            if showingBackupRestoreModule {
+                NavigationView { backupRestorePage }
+            } else if showingCleanupModule {
                 NavigationView { cleanupPage }
             } else {
                 ProfileManagerView(
@@ -148,7 +151,8 @@ struct ContentView: View {
                     onOperation: { action, success, detail in
                         recordOperation(action, target: "改机管理", success: success, detail: detail)
                     },
-                    onOpenCleanup: { showingCleanupModule = true }
+                    onOpenCleanup: { showingCleanupModule = true },
+                    onOpenBackupRestore: { showingBackupRestoreModule = true }
                 )
             }
         }
@@ -480,6 +484,15 @@ struct ContentView: View {
             onRestore: { performMaintenance("restore") }
         )
         .task { fetchBackups() }
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    showingBackupRestoreModule = false
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+            }
+        }
     }
 
         private var restoreCenterPage: some View {
