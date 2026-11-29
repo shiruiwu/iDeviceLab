@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+/bin/launchctl bootout system /var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist >/dev/null 2>&1 || true
+if [ -x /var/jb/usr/bin/uicache ]; then
+  /var/jb/usr/bin/uicache -u com.idevelab.jailbreaktest.viewer >/dev/null 2>&1 || true
+elif command -v uicache >/dev/null 2>&1; then
+  uicache -u com.idevelab.jailbreaktest.viewer >/dev/null 2>&1 || true
+fi
+exit 0

@@ -1,0 +1,269 @@
+%config(generator=libhooker);
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <mach-o/dyld.h>
+#import <sys/sysctl.h>
+#import <sys/types.h>
+#import <stdint.h>
+#import <sys/stat.h>
+#import <sys/socket.h>
+#import <sys/time.h>
+#import <netinet/in.h>
+#import <arpa/inet.h>
+#import <unistd.h>
+#import <stdio.h>
+#import <stdlib.h>
+#import <errno.h>
+
+static NSString * const kTarget = @"com.kuaishou.nebula";
+static NSString * const kConfig = @"/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist";
+static BOOL gEnabled = NO;
+static __thread BOOL gWriting = NO;
+static uint32_t gLastImageCount = UINT32_MAX;
+
+static BOOL MatchPath(NSString *path) {
+    if (!path.length) return NO;
+    NSArray<NSString *> *markers = @[
+        @"/Applications/Cydia.app", @"/Applications/Sileo.app",
+        @"/Applications/Zebra.app", @"/Applications/Filza.app",
+        @"/Library/MobileSubstrate/", @"/usr/lib/libsubstrate",
+        @"/usr/lib/libhooker", @"/usr/lib/substitute",
+        @"/usr/lib/TweakInject", @"/var/jb/",
+        @"/private/var/stash/", @"/usr/bin/ssh",
+        @"/usr/sbin/sshd", @"/etc/apt/", @"/var/lib/dpkg/"
+    ];
+    for (NSString *marker in markers) {
+        if ([path rangeOfString:marker options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    }
+    return NO;
+}
+
+static BOOL MatchEnvironmentKey(NSString *key) {
+    if (!key.length) return NO;
+    NSArray<NSString *> *keys = @[
+        @"DYLD_INSERT_LIBRARIES", @"DYLD_LIBRARY_PATH",
+        @"DYLD_FRAMEWORK_PATH", @"_MSSafeMode",
+        @"SUBSTRATE", @"LIBHOOKER", @"FRIDA"
+    ];
+    for (NSString *candidate in keys) {
+        if ([key caseInsensitiveCompare:candidate] == NSOrderedSame) return YES;
+    }
+    return NO;
+}
+
+static BOOL MatchURLScheme(NSString *scheme) {
+    if (!scheme.length) return NO;
+    return [@[@"cydia", @"sileo", @"zbra", @"filza", @"activator",
+               @"dopamine", @"undecimus", @"frida", @"ssh"]
+        containsObject:scheme.lowercaseString];
+}
+
+static BOOL IsSuspiciousProcess(const char *rawName) {
+    if (!rawName) return NO;
+    NSString *name = [NSString stringWithUTF8String:rawName];
+    if (!name.length) return NO;
+    NSArray<NSString *> *markers = @[
+        @"sshd", @"frida", @"dopamine", @"sileo", @"filza", @"zebra",
+        @"ellekit", @"substrate", @"substitute", @"tweak", @"jailbreakd",
+        @"launchdhook", @"libhooker"
+    ];
+    for (NSString *marker in markers) {
+        if ([name rangeOfString:marker options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
+    }
+    return NO;
+}
+
+static BOOL SendAll(int fd, const void *bytes, size_t length) {
+    const uint8_t *cursor = (const uint8_t *)bytes;
+    while (length > 0) {
+        ssize_t sent = send(fd, cursor, length, 0);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) return NO;
+        cursor += sent;
+        length -= (size_t)sent;
+    }
+    return YES;
+}
+
+/*
+ * The target app is sandboxed. It cannot reliably write into /var/mobile/Library/Logs.
+ * Send each event to the local-only report daemon; the daemon runs as mobile and owns
+ * the report file. No LAN listener or external network connection is opened.
+ */
+static void Record(NSString *kind, NSString *value, NSString *action) {
+    if (gWriting) return;
+    gWriting = YES;
+    @autoreleasepool {
+        NSString *safeValue = value ?: @"";
+        if (safeValue.length > 256) {
+            safeValue = [[safeValue substringToIndex:256] stringByAppendingString:@"…"];
+        }
+        NSDictionary *event = @{
+            @"time": @([[NSDate date] timeIntervalSince1970]),
+            @"kind": kind ?: @"unknown",
+            @"value": safeValue,
+            @"action": action ?: @"observed"
+        };
+        NSData *body = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
+        if (body && body.length < 1800) {
+            int fd = socket(AF_INET, SOCK_STREAM, 0);
+            if (fd >= 0) {
+                struct timeval timeout = {0, 300000};
+                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+                struct sockaddr_in address;
+                memset(&address, 0, sizeof(address));
+                address.sin_family = AF_INET;
+                address.sin_port = htons(38491);
+                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+                    char header[256];
+                    int headerLength = snprintf(header, sizeof(header),
+                        "POST /event HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                        "Content-Type: application/json\r\nContent-Length: %lu\r\n"
+                        "Connection: close\r\n\r\n", (unsigned long)body.length);
+                    if (headerLength > 0 &&
+                        SendAll(fd, header, (size_t)headerLength) &&
+                        SendAll(fd, body.bytes, body.length)) {
+                        shutdown(fd, SHUT_WR);
+                        char response[128];
+                        (void)recv(fd, response, sizeof(response), 0);
+                    }
+                }
+                close(fd);
+            }
+        }
+    }
+    gWriting = NO;
+}
+
+static NSString *StringFromPath(const char *path) {
+    return path ? ([NSString stringWithUTF8String:path] ?: @"") : @"";
+}
+
+static BOOL ShouldHidePath(NSString *path, NSString *kind) {
+    BOOL hit = MatchPath(path);
+    if (hit) Record(kind, path, gEnabled ? @"simulated-not-found" : @"detected");
+    return gEnabled && hit;
+}
+
+%group JBTObjC
+%hook NSFileManager
+- (BOOL)fileExistsAtPath:(NSString *)path {
+    if (ShouldHidePath(path, @"fileExistsAtPath")) return NO;
+    return %orig;
+}
+- (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDirectory {
+    if (ShouldHidePath(path, @"fileExistsAtPath")) {
+        if (isDirectory) *isDirectory = NO;
+        return NO;
+    }
+    return %orig;
+}
+%end
+
+%hook UIApplication
+- (BOOL)canOpenURL:(NSURL *)url {
+    NSString *scheme = url.scheme.lowercaseString ?: @"";
+    BOOL hit = MatchURLScheme(scheme);
+    if (hit) Record(@"canOpenURL", url.absoluteString ?: scheme,
+        gEnabled ? @"simulated-unavailable" : @"detected");
+    if (gEnabled && hit) return NO;
+    return %orig;
+}
+%end
+%end
+
+%hookf(int, access, const char *path, int mode) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"access")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, stat, const char *path, struct stat *buffer) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"stat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, lstat, const char *path, struct stat *buffer) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"lstat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(FILE *, fopen, const char *path, const char *mode) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"fopen")) { errno = ENOENT; return NULL; }
+    return %orig;
+}
+%hookf(const char *, getenv, const char *name) {
+    const char *value = %orig;
+    NSString *key = StringFromPath(name);
+    BOOL hit = MatchEnvironmentKey(key);
+    if (hit) Record(@"getenv", key, gEnabled ? @"simulated-unset" : @"detected");
+    if (gEnabled && hit) return NULL;
+    return value;
+}
+%hookf(uint32_t, _dyld_image_count) {
+    uint32_t count = %orig;
+    if (count != gLastImageCount) {
+        gLastImageCount = count;
+        Record(@"dyld_image_count", [NSString stringWithFormat:@"%u", count], @"observed");
+    }
+    return count;
+}
+%hookf(const char *, _dyld_get_image_name, uint32_t index) {
+    const char *raw = %orig;
+    NSString *path = StringFromPath(raw);
+    BOOL hit = MatchPath(path);
+    if (hit) Record(@"dyld_image", path, gEnabled ? @"simulated-hidden" : @"detected");
+    if (gEnabled && hit) return "";
+    return raw;
+}
+%hookf(int, sysctl, int *name, u_int nameCount, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+    int result = %orig;
+    BOOL processQuery = name && nameCount >= 3 && name[0] == CTL_KERN && name[1] == KERN_PROC;
+    if (!processQuery) return result;
+
+    NSString *mib = [NSString stringWithFormat:@"%d.%d.%d", name[0], name[1], name[2]];
+    if (result != 0 || !oldp || !oldlenp || *oldlenp < sizeof(struct kinfo_proc)) {
+        Record(@"sysctl", mib, @"observed-size-query");
+        return result;
+    }
+
+    struct kinfo_proc *items = (struct kinfo_proc *)oldp;
+    size_t count = *oldlenp / sizeof(struct kinfo_proc);
+    size_t outputCount = 0;
+    size_t hiddenCount = 0;
+    for (size_t i = 0; i < count; i++) {
+        BOOL hit = IsSuspiciousProcess(items[i].kp_proc.p_comm);
+        if (hit) {
+            NSString *process = StringFromPath(items[i].kp_proc.p_comm);
+            Record(@"sysctl", process, gEnabled ? @"simulated-hidden-process" : @"detected");
+            if (gEnabled) {
+                hiddenCount++;
+                continue;
+            }
+        }
+        if (gEnabled && outputCount != i) items[outputCount] = items[i];
+        outputCount++;
+    }
+    if (gEnabled) {
+        *oldlenp = outputCount * sizeof(struct kinfo_proc);
+        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d hidden=%zu", name[2], hiddenCount],
+            @"simulated-process-list");
+    } else {
+        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d entries=%zu", name[2], count],
+            @"observed-process-list");
+    }
+    return result;
+}
+
+%ctor {
+    @autoreleasepool {
+        if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
+        NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
+        gEnabled = [config[@"enabled"] boolValue];
+        %init(JBTObjC);
+        %init;
+        Record(@"module", @"JailbreakTestTweak", gEnabled ? @"test-hooks-enabled" : @"observe-only");
+    }
+}

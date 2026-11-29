@@ -1,0 +1,29 @@
+#!/bin/sh
+set -e
+LOG_DIR=/var/mobile/Library/Logs/JailbreakTestTweak
+mkdir -p "$LOG_DIR"
+chown mobile:mobile "$LOG_DIR" 2>/dev/null || true
+chmod 0700 "$LOG_DIR"
+CFG=/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist
+if [ ! -f "$CFG" ]; then
+cat > "$CFG" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>enabled</key><false/></dict></plist>
+EOF
+chown mobile:mobile "$CFG" 2>/dev/null || true
+chmod 0600 "$CFG"
+fi
+APP=/var/jb/Applications/JailbreakTest.app
+if [ -d "$APP" ]; then
+  if [ -x /var/jb/usr/bin/uicache ]; then
+    /var/jb/usr/bin/uicache -p "$APP" >/dev/null 2>&1 || true
+  elif command -v uicache >/dev/null 2>&1; then
+    uicache -p "$APP" >/dev/null 2>&1 || true
+  fi
+fi
+PLIST=/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist
+if [ -f "$PLIST" ]; then
+  /bin/launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
+  /bin/launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || true
+fi
+exit 0

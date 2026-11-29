@@ -1,0 +1,51 @@
+name: Build JailbreakTestTweak DEB
+on:
+  workflow_dispatch:
+  push:
+    branches: [jailbreak-test-diagnostics]
+    paths:
+      - 'JailbreakTestTweak/**'
+      - '.github/workflows/build-jailbreak-test-tweak.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: jailbreak-test-diagnostics
+      - name: Install build tools
+        run: brew install ldid dpkg
+      - name: Install Theos and SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          rsync -a "$RUNNER_TEMP/theos-sdks/" "$GITHUB_WORKSPACE/theos/sdks/"
+      - name: Validate project and scripts
+        run: |
+          set -euo pipefail
+          cd JailbreakTestTweak
+          chmod 0755 bin/jbt-report build-deb.sh layout/DEBIAN/postinst layout/DEBIAN/prerm
+          bash -n build-deb.sh
+          sh -n layout/DEBIAN/postinst layout/DEBIAN/prerm bin/jbt-report
+          plutil -lint JailbreakTestTweak.plist ReportServer/com.idevelab.jbt-reportd.plist Viewer/Info.plist Viewer/JailbreakTest.xcodeproj/project.pbxproj
+          xcodebuild -list -project Viewer/JailbreakTest.xcodeproj
+      - name: Build and inspect Rootless DEB
+        run: |
+          set -euo pipefail
+          export THEOS="$GITHUB_WORKSPACE/theos"
+          cd JailbreakTestTweak
+          bash build-deb.sh
+          dpkg-deb --info release/JailbreakTestTweak.deb
+          dpkg-deb --contents release/JailbreakTestTweak.deb
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp release/JailbreakTestTweak.deb "$GITHUB_WORKSPACE/dist/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JailbreakTestTweak-Rootless-DEB
+          path: dist/JailbreakTestTweak.deb
+          if-no-files-found: error
+          retention-days: 30

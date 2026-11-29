@@ -1,0 +1,9 @@
+Package: com.idevelab.jailbreaktesttweak
+Name: 越狱检测诊断
+Version: 0.3.1
+Architecture: iphoneos-arm64
+Description: Standalone Rootless jailbreak diagnostics viewer and app-scoped Logos/libhooker test hooks.
+Maintainer: iDeviceLab
+Author: iDeviceLab
+Section: Tweaks
+Depends: firmware (>= 16.0), mobilesubstrate

@@ -1,0 +1,243 @@
+import SwiftUI
+import Foundation
+
+struct JBTEvent: Codable, Identifiable {
+    let time: Double
+    let kind: String
+    let value: String
+    let action: String
+    var id: String { "\(time)-\(kind)-\(value)-\(action)" }
+    var date: Date { Date(timeIntervalSince1970: time) }
+}
+struct JBTReport: Codable {
+    let bundleID: String?
+    let mode: String?
+    let events: [JBTEvent]?
+}
+private struct JBTModeResponse: Codable { let enabled: Bool }
+
+@MainActor
+final class ReportModel: ObservableObject {
+    @Published var report: JBTReport?
+    @Published var error: String?
+    @Published var loading = false
+    @Published var hooksEnabled = false
+    @Published var modeMessage: String?
+
+    private let endpoint = URL(string: "http://127.0.0.1:38491/report")!
+    private let modeEndpoint = URL(string: "http://127.0.0.1:38491/mode")!
+    private let clearEndpoint = URL(string: "http://127.0.0.1:38491/clear")!
+
+    var isInjected: Bool {
+        report?.events?.contains(where: { $0.kind == "module" }) ?? false
+    }
+    var hitCount: Int {
+        report?.events?.filter {
+            $0.action == "detected" || $0.action.hasPrefix("simulated")
+        }.count ?? 0
+    }
+    var modeTitle: String {
+        switch report?.mode {
+        case "test-hooks-enabled": return "模拟隐藏模式"
+        case "observe-only": return "观察模式"
+        default: return "等待目标进程报告"
+        }
+    }
+
+    func refresh() async {
+        loading = true
+        defer { loading = false }
+        do {
+            var request = URLRequest(url: endpoint)
+            request.timeoutInterval = 3
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
+            report = try JSONDecoder().decode(JBTReport.self, from: data)
+            var modeRequest = URLRequest(url: modeEndpoint)
+            modeRequest.timeoutInterval = 3
+            let (modeData, modeResponse) = try await URLSession.shared.data(for: modeRequest)
+            guard (modeResponse as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
+            hooksEnabled = try JSONDecoder().decode(JBTModeResponse.self, from: modeData).enabled
+            error = nil
+        } catch {
+            self.error = "无法连接本机诊断服务。请确认独立 DEB 已安装并且越狱环境已启动。"
+        }
+    }
+
+    func setMode(_ enabled: Bool) async {
+        hooksEnabled = enabled
+        modeMessage = "正在保存设置…"
+        do {
+            var request = URLRequest(url: modeEndpoint)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 3
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data("{\"enabled\":\(enabled ? "true" : "false")}".utf8)
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
+            modeMessage = "设置已保存。完全退出并重新启动目标 App 后生效。"
+        } catch {
+            modeMessage = "设置保存失败，请确认诊断服务正在运行。"
+            self.error = modeMessage
+        }
+    }
+
+    func clear() async {
+        do {
+            var request = URLRequest(url: clearEndpoint)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 3
+            let (_, response) = try await URLSession.shared.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw URLError(.badServerResponse)
+            }
+            await refresh()
+        } catch {
+            self.error = "清空记录失败，请检查诊断服务状态。"
+        }
+    }
+
+    var exportURL: URL? {
+        guard let report, let data = try? JSONEncoder().encode(report) else { return nil }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("JailbreakTest-report.json")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch { return nil }
+    }
+
+    func count(_ kinds: [String]) -> Int {
+        report?.events?.filter { kinds.contains($0.kind) }.count ?? 0
+    }
+    func actionText(_ action: String) -> String {
+        if action.hasPrefix("simulated") { return "已模拟隐藏" }
+        switch action {
+        case "detected": return "发现越狱特征"
+        case "observed": return "已观察"
+        case "observed-size-query": return "观察进程查询"
+        case "observed-process-list": return "观察进程列表"
+        case "simulated-process-list": return "已过滤进程列表"
+        default: return action
+        }
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var model = ReportModel()
+    private let rows: [(String, [String], String)] = [
+        ("文件路径检测", ["fileExistsAtPath", "access", "stat", "lstat", "fopen"], "folder"),
+        ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
+        ("URL Scheme 检测", ["canOpenURL"], "link"),
+        ("环境变量检测", ["getenv"], "terminal"),
+        ("进程枚举检测", ["sysctl"], "list.bullet.rectangle"),
+        ("Hook 加载状态", ["module"], "puzzlepiece.extension")
+    ]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text("越狱环境检测").font(.title2.bold())
+                        Text("目标 Bundle ID").font(.caption).foregroundStyle(.secondary)
+                        Text("com.kuaishou.nebula").font(.system(.subheadline, design: .monospaced))
+                        HStack(spacing: 8) {
+                            Circle().fill(model.isInjected ? .green : .orange).frame(width: 9, height: 9)
+                            Text(model.isInjected ? "目标进程 Hook 已加载" : "等待目标 App 启动并加载 Hook")
+                                .font(.subheadline.weight(.medium))
+                        }.padding(.top, 5)
+                        Text(model.modeTitle).font(.caption).foregroundStyle(.secondary)
+                    }.padding(.vertical, 5)
+                }
+                Section("测试模式") {
+                    Toggle("启用模拟隐藏", isOn: Binding(
+                        get: { model.hooksEnabled },
+                        set: { value in Task { await model.setMode(value) } }
+                    ))
+                    Text("关闭时只记录检测结果；开启后，指定测试 Hook 会在目标 App 进程内返回模拟结果。切换后必须完全退出并重新启动目标 App。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if let message = model.modeMessage {
+                        Text(message).font(.footnote).foregroundStyle(.orange)
+                    }
+                }
+                Section("检测项目") {
+                    ForEach(rows, id: \.0) { row in
+                        HStack {
+                            Label(row.0, systemImage: row.2)
+                            Spacer()
+                            Text("\(model.count(row.1)) 条").monospacedDigit().foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                Section("检测统计") {
+                    HStack {
+                        Label("总记录", systemImage: "chart.bar")
+                        Spacer()
+                        Text("\(model.report?.events?.count ?? 0)").monospacedDigit()
+                    }
+                    HStack {
+                        Label("命中记录", systemImage: "checkmark.seal")
+                        Spacer()
+                        Text("\(model.hitCount)").monospacedDigit()
+                    }
+                }
+                Section("最近记录") {
+                    let events = Array((model.report?.events ?? []).suffix(30).reversed())
+                    if events.isEmpty {
+                        Text("暂无记录。启动目标测试 App 并触发相关检测后，记录会自动刷新。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    } else {
+                        ForEach(events) { event in
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(event.kind).font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    Text(event.date, style: .time).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Text(event.value.isEmpty ? "—" : event.value)
+                                    .font(.caption.monospaced()).lineLimit(3)
+                                Text(model.actionText(event.action)).font(.caption2).foregroundStyle(.secondary)
+                            }.padding(.vertical, 3)
+                        }
+                    }
+                }
+                if let error = model.error {
+                    Section { Text(error).foregroundStyle(.orange).font(.footnote) }
+                }
+            }
+            .navigationTitle("检测诊断")
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("清空") { Task { await model.clear() } }
+                        .disabled(model.report?.events?.isEmpty != false)
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if let url = model.exportURL {
+                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
+                    }
+                    Button { Task { await model.refresh() } } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }.disabled(model.loading)
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    await model.refresh()
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                }
+            }
+            .refreshable { await model.refresh() }
+        }
+    }
+}
+
+@main
+struct JailbreakTestApp: App {
+    var body: some Scene { WindowGroup { ContentView() } }
+}

@@ -1,0 +1,7 @@
+#!/bin/sh
+EVENTS=/var/mobile/Library/Logs/JailbreakTestTweak/events.ndjson
+if [ -f "$EVENTS" ]; then
+  cat "$EVENTS"
+else
+  echo "尚无检测记录。请启动目标测试 App 并触发检测。"
+fi
