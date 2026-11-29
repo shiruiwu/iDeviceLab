@@ -18,7 +18,7 @@ install -m 0755 "$ROOT/bin/jbt-report" "$STAGE/var/jb/usr/bin/jbt-report"
 install -m 0644 "$ROOT/ReportServer/com.idevelab.jbt-reportd.plist" "$STAGE/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist"
 cp -R "$APP" "$STAGE/var/jb/Applications/JailbreakTest.app"
 if command -v ldid >/dev/null 2>&1; then
-  ldid -S "$STAGE/Applications/JailbreakTest.app/JailbreakTest"
+  ldid -S "$STAGE/var/jb/Applications/JailbreakTest.app/JailbreakTest"
 fi
 install -m 0755 "$ROOT/layout/DEBIAN/postinst" "$STAGE/DEBIAN/postinst"
 install -m 0755 "$ROOT/layout/DEBIAN/prerm" "$STAGE/DEBIAN/prerm"
