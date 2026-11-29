@@ -90,6 +90,8 @@ static BOOL gModHWLocationConfigured = NO;
 static BOOL gModHWLocaleHooksInstalled = NO;
 static BOOL gModHWNetworkHookInstalled = NO;
 static NSDictionary *gModHWFieldTests = nil;
+static NSDictionary *gModHWKeychainCleanupStatus = nil;
+static BOOL IsValidKeychainCleanupRequestID(NSString *value);
 
 OBJC_EXPORT const char *object_getClassName(id obj);
 
@@ -482,7 +484,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       NSLog(@"[mod_hw] Cannot create Hook status directory: %@.", directoryError.localizedDescription);
       return;
     }
-    NSDictionary *status = @{
+    NSMutableDictionary *status = [[@{
       @"bundleIdentifier": bundleID,
       @"configSource": gModHWConfigSource ?: @"none",
       @"configLoaded": @(gModHWConfigLoaded),
@@ -493,7 +495,9 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       @"fieldTests": gModHWFieldTests ?: @{},
       @"processID": @(getpid()),
       @"timestamp": [NSDate date]
-    };
+    } mutableCopy] autorelease];
+    if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class])
+      status[@"keychainCleanup"] = gModHWKeychainCleanupStatus;
     NSString *statusPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
     if (![status writeToFile:statusPath atomically:YES] || chmod(statusPath.fileSystemRepresentation, 0600) != 0) {
       NSLog(@"[mod_hw] Cannot persist Hook runtime status for %@.", bundleID);
@@ -525,12 +529,19 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           }
           NSString *fieldTests = [testTokens componentsJoinedByString:@","];
           NSString *encodedTests = [fieldTests stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
+          NSString *keychainReport = @"";
+          if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class]) {
+            NSString *requestID = gModHWKeychainCleanupStatus[@"requestID"];
+            NSNumber *success = gModHWKeychainCleanupStatus[@"success"];
+            if (IsValidKeychainCleanupRequestID(requestID) && [success respondsToSelector:@selector(boolValue)])
+              keychainReport = [NSString stringWithFormat:@"%@-%d", requestID, [success boolValue]];
+          }
           NSString *target = [NSString stringWithFormat:
-              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@",
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@&keychain=%@",
               bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
               gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
               gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
-              getpid(), [NSDate date].timeIntervalSince1970, encodedTests];
+              getpid(), [NSDate date].timeIntervalSince1970, encodedTests, keychainReport];
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
@@ -1311,31 +1322,11 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
   return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
-static void ReportKeychainCleanupCompletion(NSString *bundleID, NSString *requestID, BOOL success) {
-  int fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (fd < 0) return;
-  struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-  struct sockaddr_in address = {0};
-  address.sin_len = sizeof(address);
-  address.sin_family = AF_INET;
-  address.sin_port = htons(18081);
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
-    NSString *target = [NSString stringWithFormat:@"/keychain-report?bundleID=%@&requestID=%@&success=%d", bundleID, requestID, success];
-    NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
-    const char *bytes = request.UTF8String;
-    size_t remaining = strlen(bytes);
-    while (remaining > 0) {
-      ssize_t sent = send(fd, bytes, remaining, 0);
-      if (sent < 0 && errno == EINTR) continue;
-      if (sent <= 0) break;
-      bytes += sent;
-      remaining -= (size_t)sent;
-    }
-  }
-  close(fd);
+static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success) {
+  if (!IsValidKeychainCleanupRequestID(requestID)) return;
+  [gModHWKeychainCleanupStatus release];
+  gModHWKeychainCleanupStatus = [[NSDictionary alloc] initWithObjectsAndKeys:
+      requestID, @"requestID", @(success), @"success", [NSDate date], @"completedAt", nil];
 }
 
 typedef CFTypeRef (*ModHWSecTaskCreateFromSelfFn)(CFAllocatorRef allocator);
@@ -1391,7 +1382,7 @@ static void ProcessPendingKeychainCleanup(void) {
           if (
             IsValidKeychainCleanupRequestID(oldRequestID)) {
             BOOL oldSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
-            ReportKeychainCleanupCompletion(bundleID, oldRequestID, oldSuccess);
+            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess);
           }
         }
       }
@@ -1460,7 +1451,7 @@ static void ProcessPendingKeychainCleanup(void) {
       unlink(requestPath.fileSystemRepresentation);
       // Mirror completion to Core so Root Helper does not need to enumerate
       // the protected Data/Application directory.
-      ReportKeychainCleanupCompletion(bundleID, requestID, overallSuccess);
+      StoreKeychainCleanupCompletion(requestID, overallSuccess);
       NSLog(@"[mod_hw] Keychain cleanup %@ for %@ (private app-ID group only).",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {
