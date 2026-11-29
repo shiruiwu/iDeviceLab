@@ -2,6 +2,15 @@ import SwiftUI
 import UniformTypeIdentifiers
 import UIKit
 
+private struct IPLocationEstimate: Decodable {
+    let success: Bool?
+    let latitude: Double?
+    let longitude: Double?
+    let city: String?
+    let region: String?
+    let country: String?
+}
+
 struct ProfileManagerView: View {
     var availableApps: [ProfileAppOption] = []
     var appListStatus: String = "尚未读取应用清单"
@@ -20,6 +29,8 @@ struct ProfileManagerView: View {
     @State private var hookStatusLoading: Set<String> = []
     @State private var hookRuntimeStatus: [String: String] = [:]
     @State private var showingDeviceEditor = false
+    @State private var isLookingUpIPLocation = false
+    @State private var ipLocationMessage: String?
 
     var body: some View {
         NavigationView {
@@ -456,8 +467,51 @@ struct ProfileManagerView: View {
                     .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
             }
             Button("随机测试坐标") { store.randomize("location") }
+            Button {
+                Task { await lookupIPLocation(profile: profile) }
+            } label: {
+                Label(isLookingUpIPLocation ? "正在按公网 IP 查询…" : "按手机公网 IP 估算坐标", systemImage: "location.magnifyingglass")
+            }
+            .disabled(isLookingUpIPLocation)
+            if let ipLocationMessage {
+                Text(ipLocationMessage).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("仅在点击上方按钮时，才会向 ipwho.is 查询；该服务会收到手机当前公网出口 IP。结果是网络出口的大致位置，可能与手机实际位置不同，也不能替代 GPS。查询只更新本配置的坐标，不会自动写入 Hook；确认后仍需重新应用配置并重启目标 App。")
+                .font(.caption).foregroundStyle(.secondary)
         } header: {
             Text("测试数值")
+        }
+    }
+
+    @MainActor
+    private func lookupIPLocation(profile: DeviceProfile) async {
+        guard !isLookingUpIPLocation else { return }
+        isLookingUpIPLocation = true
+        ipLocationMessage = nil
+        defer { isLookingUpIPLocation = false }
+
+        do {
+            var request = URLRequest(url: URL(string: "https://ipwho.is/")!, timeoutInterval: 12)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            let estimate = try JSONDecoder().decode(IPLocationEstimate.self, from: data)
+            guard estimate.success != false,
+                  let latitude = estimate.latitude, (-90...90).contains(latitude),
+                  let longitude = estimate.longitude, (-180...180).contains(longitude) else {
+                throw URLError(.cannotParseResponse)
+            }
+            binding(\.latitude, profile: profile).wrappedValue = latitude
+            binding(\.longitude, profile: profile).wrappedValue = longitude
+            let place = [estimate.city, estimate.region, estimate.country]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "，")
+            ipLocationMessage = "已填入 IP 估算坐标：\(String(format: "%.4f", latitude))，\(String(format: "%.4f", longitude))\(place.isEmpty ? "" : "（\(place)）")。需重新应用配置并重启目标 App 才会用于 Hook。"
+        } catch {
+            ipLocationMessage = "IP 坐标查询失败：\(error.localizedDescription)"
         }
     }
 
