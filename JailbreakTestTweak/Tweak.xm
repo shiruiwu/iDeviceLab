@@ -4,6 +4,7 @@
 
 static NSString * const kTargetBundle = @"com.kuaishou.nebula";
 
+// Coexistence probe only. Do not install hooks or alter application behavior here.
 %ctor {
     @autoreleasepool {
         NSString *bundle = [[NSBundle mainBundle] bundleIdentifier] ?: @"";

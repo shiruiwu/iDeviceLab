@@ -1,6 +1,6 @@
 Package: com.idevelab.jailbreaktesttweak
 Name: 自有测试 App 越狱检测兼容模块
-Version: 0.4.0
+Version: 0.4.1
 Architecture: iphoneos-arm64
 Description: App-scoped Rootless libhooker compatibility test tweak for the configured test app.
 Maintainer: iDeviceLab

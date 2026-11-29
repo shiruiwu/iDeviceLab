@@ -2,7 +2,7 @@ name: Build focused jailbreak compatibility tweak
 on:
   workflow_dispatch:
   push:
-    branches: [jailbreak-test-diagnostics]
+    branches: [jailbreak-test-diagnostics, codex/coexistence-deb-test]
     paths:
       - 'JailbreakTestTweak/Tweak.xm'
       - 'JailbreakTestTweak/Makefile'
@@ -18,8 +18,6 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: jailbreak-test-diagnostics
       - name: Install build tools
         run: brew install ldid dpkg
       - name: Install Theos and SDK

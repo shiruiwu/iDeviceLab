@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - mod-hw-alpha11
+      - codex/coexistence-deb-test
     paths:
       - 'mod_hw_for_ios_V2_alpha11/**'
       - '.github/workflows/build-theos-tweak.yml'
