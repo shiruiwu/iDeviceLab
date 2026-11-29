@@ -14,6 +14,7 @@ def check(ok, message):
 makefile = (ROOT / "Makefile").read_text()
 control = (ROOT / "control").read_text()
 manager = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
+profile_models = (ROOT / "manager/DeviceProfileModels.swift").read_text()
 gestalt_source = (ROOT / "src/mobile_gestalt/mobile_gestalt.m").read_text()
 project = (ROOT / "manager/ModHWManager.xcodeproj/project.pbxproj").read_text()
 ipa = (ROOT / "scripts/build-trollstore-ipa.sh").read_text()
@@ -169,8 +170,16 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "replace_UIDeviceBatteryLevel" in gestalt_source and "replace_NSProcessInfoPhysicalMemory" in gestalt_source and
       "replace_CLLocationManagerLocation" in gestalt_source and "replace_CLLocationCoordinate" in gestalt_source and
       "API.CLLocationManager.location" in gestalt_source and "API.CLLocation.coordinate" in gestalt_source and
+      "HookLocaleAndNetworkEnvironment" in gestalt_source and "replace_NSLocaleCurrentLocale" in gestalt_source and
+      "replace_NSLocalePreferredLanguages" in gestalt_source and "replace_NSTimeZoneDefaultTimeZone" in gestalt_source and
+      "replace_NSTimeZoneSystemTimeZone" in gestalt_source and "replace_NSTimeZoneLocalTimeZone" in gestalt_source and
+      "replace_SCNetworkReachabilityGetFlags" in gestalt_source and
+      "API.NSLocale.currentLocale" in gestalt_source and "API.NSTimeZone.defaultTimeZone" in gestalt_source and
+      "API.SCNetworkReachability.flags" in gestalt_source and
       'results[@"API.UIDevice.batteryLevel"] = @"not-configured"' in gestalt_source and
       'results[@"API.CLLocation.coordinate"] = @"not-configured"' in gestalt_source and
+      all(f'values["{field}"]' in profile_models for field in ("Language", "Region", "TimeZone", "Network")) and
+      all(f'@"{field}"' in helper_text for field in ("Language", "Region", "TimeZone", "Network")) and
       "mapping->obfuscatedKey" in gestalt_source and 'fieldResult = @"type-mismatch"' in gestalt_source and
       "hw.memsize" in gestalt_source and "sysctl.HW_MEMSIZE" in gestalt_source and
       "API.UIDevice.batteryLevel" in gestalt_source and "API.NSProcessInfo.physicalMemory" in gestalt_source and
@@ -199,7 +208,6 @@ check("改机管理" in manager and "分应用改机" in manager and "availableA
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
 profile_store = (ROOT / "manager/ProfileStore.swift").read_text()
-profile_models = (ROOT / "manager/DeviceProfileModels.swift").read_text()
 app_entry = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
 check("ZIPFoundation" in project and "weichsel/ZIPFoundation.git" in project and "0.9.20" in project,
       "IPA editor ZIP archive dependency is pinned to the iOS 12+ compatible ZIPFoundation 0.9.20 package")
@@ -345,7 +353,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.19~alpha11\'' in unified_builder and 'Version: 2.0.17~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.19~alpha11\'' in unified_builder and 'Version: 2.0.18~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -455,7 +463,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.17~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.18~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

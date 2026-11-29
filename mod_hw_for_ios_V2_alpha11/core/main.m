@@ -388,7 +388,10 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"MG.WifiAddressData", @"MG.BluetoothAddressData", @"sysctl.hw.machine", @"sysctl.hw.model",
         @"CoreTelephony.PhoneNumber", @"API.IDFA", @"API.IDFV", @"API.UIDevice.batteryLevel",
         @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE",
-        @"API.CLLocationManager.location", @"API.CLLocation.coordinate"
+        @"API.CLLocationManager.location", @"API.CLLocation.coordinate",
+        @"API.NSLocale.currentLocale", @"API.NSLocale.preferredLanguages",
+        @"API.NSTimeZone.defaultTimeZone", @"API.NSTimeZone.systemTimeZone",
+        @"API.NSTimeZone.localTimeZone", @"API.SCNetworkReachability.flags"
     ]];
     if (fieldTestText.length > 4096) return @{ @"ok": @NO, @"error": @"Hook 字段自检报告超出长度限制。" };
     if (fieldTestText.length > 0) {
@@ -398,7 +401,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
             NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
             if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
             ![@[@"pass", @"fail", @"unavailable", @"not-configured", @"type-mismatch",
-                @"no-answer", @"value-mismatch"] containsObject:parts[1]] || fieldTests[parts[0]])
+                @"no-answer", @"value-mismatch", @"partial"] containsObject:parts[1]] || fieldTests[parts[0]])
                 return @{ @"ok": @NO, @"error": @"Hook 字段自检项无效。" };
             fieldTests[parts[0]] = parts[1];
         }
@@ -468,7 +471,8 @@ static NSDictionary *ReadSafeModelProfile(NSString *path, BOOL requireRootOwners
         @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
         @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber",
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData",
-        @"BatteryPercent", @"MemoryGB", @"Latitude", @"Longitude"
+        @"BatteryPercent", @"MemoryGB", @"Latitude", @"Longitude",
+        @"Language", @"Region", @"TimeZone", @"Network"
     ]];
     NSMutableDictionary *safeProfile = [NSMutableDictionary dictionary];
     for (NSString *key in allowedKeys) {

@@ -80,6 +80,10 @@ struct DeviceProfile: Identifiable, Codable, Equatable {
         if let bluetoothAddressData { values["BluetoothAddressData"] = bluetoothAddressData }
         values["BatteryPercent"] = batteryPercent
         values["MemoryGB"] = memoryGB
+        values["Language"] = language
+        values["Region"] = region
+        values["TimeZone"] = timeZone
+        values["Network"] = network
         values["Latitude"] = latitude
         values["Longitude"] = longitude
         return values

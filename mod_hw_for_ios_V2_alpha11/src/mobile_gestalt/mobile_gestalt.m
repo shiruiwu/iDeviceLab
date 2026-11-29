@@ -16,6 +16,7 @@
 #include <string.h>
 #include <math.h>
 #import <CoreLocation/CoreLocation.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #if __arm64e__
@@ -86,6 +87,8 @@ static BOOL gModHWLocationHookInstalled = NO;
 static uint64_t gModHWConfiguredMemoryBytes = 0;
 static CLLocationCoordinate2D gModHWConfiguredCoordinate = {0, 0};
 static BOOL gModHWLocationConfigured = NO;
+static BOOL gModHWLocaleHooksInstalled = NO;
+static BOOL gModHWNetworkHookInstalled = NO;
 static NSDictionary *gModHWFieldTests = nil;
 
 OBJC_EXPORT const char *object_getClassName(id obj);
@@ -516,7 +519,8 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
             NSString *result = gModHWFieldTests[key];
             if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] ||
                 [result isEqualToString:@"unavailable"] || [result isEqualToString:@"no-answer"] ||
-                [result isEqualToString:@"type-mismatch"] || [result isEqualToString:@"value-mismatch"])
+                [result isEqualToString:@"type-mismatch"] || [result isEqualToString:@"value-mismatch"] ||
+                [result isEqualToString:@"partial"])
               [testTokens addObject:[NSString stringWithFormat:@"%@:%@", key, result]];
           }
           NSString *fieldTests = [testTokens componentsJoinedByString:@","];
@@ -1028,6 +1032,123 @@ static uint64_t replace_NSProcessInfoPhysicalMemory(id self, SEL selector) {
   return orig_NSProcessInfoPhysicalMemory ? orig_NSProcessInfoPhysicalMemory(self, selector) : 0;
 }
 
+static NSString *ConfiguredLocaleIdentifier(void) {
+  NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+  NSString *region = [cf_device[@"Region"] isKindOfClass:NSString.class] ? cf_device[@"Region"] : nil;
+  if (language.length == 0 || region.length == 0) return nil;
+  return [NSString stringWithFormat:@"%@_%@", language, region];
+}
+
+static id ConfiguredLocale(void) {
+  NSString *identifier = ConfiguredLocaleIdentifier();
+  return identifier ? [[[NSLocale alloc] initWithLocaleIdentifier:identifier] autorelease] : nil;
+}
+
+static id (*orig_NSLocaleCurrentLocale)(id, SEL) = NULL;
+static id replace_NSLocaleCurrentLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleCurrentLocale ? orig_NSLocaleCurrentLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocaleSystemLocale)(id, SEL) = NULL;
+static id replace_NSLocaleSystemLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleSystemLocale ? orig_NSLocaleSystemLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocaleAutoupdatingCurrentLocale)(id, SEL) = NULL;
+static id replace_NSLocaleAutoupdatingCurrentLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleAutoupdatingCurrentLocale ? orig_NSLocaleAutoupdatingCurrentLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocalePreferredLanguages)(id, SEL) = NULL;
+static id replace_NSLocalePreferredLanguages(id self, SEL selector) {
+  NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+  if (language.length > 0) return [NSArray arrayWithObject:language];
+  return orig_NSLocalePreferredLanguages ? orig_NSLocalePreferredLanguages(self, selector) : @[];
+}
+
+static NSTimeZone *ConfiguredTimeZone(void) {
+  NSString *identifier = [cf_device[@"TimeZone"] isKindOfClass:NSString.class] ? cf_device[@"TimeZone"] : nil;
+  return identifier.length > 0 ? [NSTimeZone timeZoneWithName:identifier] : nil;
+}
+
+static id (*orig_NSTimeZoneDefaultTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneDefaultTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneDefaultTimeZone ? orig_NSTimeZoneDefaultTimeZone(self, selector) : nil);
+}
+
+static id (*orig_NSTimeZoneSystemTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneSystemTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneSystemTimeZone ? orig_NSTimeZoneSystemTimeZone(self, selector) : nil);
+}
+
+static id (*orig_NSTimeZoneLocalTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneLocalTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneLocalTimeZone ? orig_NSTimeZoneLocalTimeZone(self, selector) : nil);
+}
+
+static Boolean (*orig_SCNetworkReachabilityGetFlags)(SCNetworkReachabilityRef, SCNetworkReachabilityFlags *) = NULL;
+static Boolean replace_SCNetworkReachabilityGetFlags(SCNetworkReachabilityRef target,
+                                                      SCNetworkReachabilityFlags *flags) {
+  NSString *scenario = [cf_device[@"Network"] isKindOfClass:NSString.class] ? cf_device[@"Network"] : nil;
+  if (scenario.length > 0 && flags != NULL) {
+    if ([scenario isEqualToString:@"离线测试"]) {
+      *flags = 0;
+      return true;
+    }
+    if ([scenario isEqualToString:@"Wi-Fi"]) {
+      *flags = kSCNetworkReachabilityFlagsReachable;
+      return true;
+    }
+    if ([scenario isEqualToString:@"蜂窝网络"]) {
+      *flags = kSCNetworkReachabilityFlagsReachable | kSCNetworkReachabilityFlagsIsWWAN;
+      return true;
+    }
+  }
+  return orig_SCNetworkReachabilityGetFlags ? orig_SCNetworkReachabilityGetFlags(target, flags) : false;
+}
+
+static void HookLocaleAndNetworkEnvironment(void) {
+  BOOL hasLocale = ConfiguredLocaleIdentifier().length > 0;
+  BOOL hasTimeZone = ConfiguredTimeZone() != nil;
+  Class localeClass = objc_getClass("NSLocale");
+  Class timeZoneClass = objc_getClass("NSTimeZone");
+  BOOL localeInstalled = NO;
+  BOOL timeZoneInstalled = NO;
+  if (hasLocale && localeClass != Nil) {
+    Class meta = object_getClass(localeClass);
+    _HookMessage(meta, "currentLocale", (void *)replace_NSLocaleCurrentLocale, (void **)&orig_NSLocaleCurrentLocale);
+    _HookMessage(meta, "systemLocale", (void *)replace_NSLocaleSystemLocale, (void **)&orig_NSLocaleSystemLocale);
+    _HookMessage(meta, "autoupdatingCurrentLocale", (void *)replace_NSLocaleAutoupdatingCurrentLocale, (void **)&orig_NSLocaleAutoupdatingCurrentLocale);
+    _HookMessage(meta, "preferredLanguages", (void *)replace_NSLocalePreferredLanguages, (void **)&orig_NSLocalePreferredLanguages);
+    localeInstalled = orig_NSLocaleCurrentLocale != NULL && orig_NSLocaleSystemLocale != NULL &&
+                      orig_NSLocaleAutoupdatingCurrentLocale != NULL && orig_NSLocalePreferredLanguages != NULL;
+  }
+  if (hasTimeZone && timeZoneClass != Nil) {
+    Class meta = object_getClass(timeZoneClass);
+    _HookMessage(meta, "defaultTimeZone", (void *)replace_NSTimeZoneDefaultTimeZone, (void **)&orig_NSTimeZoneDefaultTimeZone);
+    _HookMessage(meta, "systemTimeZone", (void *)replace_NSTimeZoneSystemTimeZone, (void **)&orig_NSTimeZoneSystemTimeZone);
+    _HookMessage(meta, "localTimeZone", (void *)replace_NSTimeZoneLocalTimeZone, (void **)&orig_NSTimeZoneLocalTimeZone);
+    timeZoneInstalled = orig_NSTimeZoneDefaultTimeZone != NULL && orig_NSTimeZoneSystemTimeZone != NULL &&
+                        orig_NSTimeZoneLocalTimeZone != NULL;
+  }
+  gModHWLocaleHooksInstalled = localeInstalled && timeZoneInstalled;
+
+  if ([cf_device[@"Network"] isKindOfClass:NSString.class]) {
+    void *systemConfiguration = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_NOW | RTLD_LOCAL);
+    void *symbol = dlsym(RTLD_DEFAULT, "SCNetworkReachabilityGetFlags");
+    if (!symbol && systemConfiguration) symbol = dlsym(systemConfiguration, "SCNetworkReachabilityGetFlags");
+    if (symbol) CallMSHookFunction(symbol, (void *)replace_SCNetworkReachabilityGetFlags,
+                                   (void **)&orig_SCNetworkReachabilityGetFlags);
+    gModHWNetworkHookInstalled = orig_SCNetworkReachabilityGetFlags != NULL;
+  }
+}
+
 static id (*orig_CLLocationManagerLocation)(id, SEL) = NULL;
 static id replace_CLLocationManagerLocation(id self, SEL selector) {
   if (gModHWLocationConfigured) {
@@ -1481,6 +1602,74 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       id actual = device ? sendObjectMessage(device, NSSelectorFromString(@"identifierForVendor")) : nil;
       results[@"API.IDFV"] = actual ? HookSelfTestResult([[actual UUIDString] caseInsensitiveCompare:idfv] == NSOrderedSame) : @"unavailable";
     }
+
+    NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+    NSString *region = [cf_device[@"Region"] isKindOfClass:NSString.class] ? cf_device[@"Region"] : nil;
+    if (language.length > 0 && region.length > 0 && gModHWLocaleHooksInstalled) {
+      NSLocale *actualLocale = [NSLocale currentLocale];
+      NSString *languagePart = [[language componentsSeparatedByString:@"-"] firstObject];
+      NSArray *languageComponents = [language componentsSeparatedByString:@"-"];
+      NSString *scriptPart = languageComponents.count > 1 ? languageComponents[1] : nil;
+      BOOL localeMatches = actualLocale != nil &&
+          [[actualLocale objectForKey:NSLocaleLanguageCode] caseInsensitiveCompare:languagePart] == NSOrderedSame &&
+          [[actualLocale objectForKey:NSLocaleCountryCode] caseInsensitiveCompare:region] == NSOrderedSame;
+      if (scriptPart.length > 0)
+        localeMatches = localeMatches && [[actualLocale objectForKey:NSLocaleScriptCode] caseInsensitiveCompare:scriptPart] == NSOrderedSame;
+      results[@"API.NSLocale.currentLocale"] = HookSelfTestResult(localeMatches);
+      NSArray<NSString *> *languages = [NSLocale preferredLanguages];
+      results[@"API.NSLocale.preferredLanguages"] = HookSelfTestResult(languages.count > 0 && [languages[0] caseInsensitiveCompare:language] == NSOrderedSame);
+    } else if (language.length > 0 && region.length > 0) {
+      results[@"API.NSLocale.currentLocale"] = @"unavailable";
+      results[@"API.NSLocale.preferredLanguages"] = @"unavailable";
+    } else {
+      results[@"API.NSLocale.currentLocale"] = @"not-configured";
+      results[@"API.NSLocale.preferredLanguages"] = @"not-configured";
+    }
+
+    NSString *timeZoneIdentifier = [cf_device[@"TimeZone"] isKindOfClass:NSString.class] ? cf_device[@"TimeZone"] : nil;
+    if (timeZoneIdentifier.length > 0) {
+      NSTimeZone *defaultZone = [NSTimeZone defaultTimeZone];
+      NSTimeZone *systemZone = [NSTimeZone systemTimeZone];
+      NSTimeZone *localZone = [NSTimeZone localTimeZone];
+      results[@"API.NSTimeZone.defaultTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [defaultZone.name isEqualToString:timeZoneIdentifier]);
+      results[@"API.NSTimeZone.systemTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [systemZone.name isEqualToString:timeZoneIdentifier]);
+      results[@"API.NSTimeZone.localTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [localZone.name isEqualToString:timeZoneIdentifier]);
+      if (!gModHWLocaleHooksInstalled) {
+        results[@"API.NSTimeZone.defaultTimeZone"] = @"unavailable";
+        results[@"API.NSTimeZone.systemTimeZone"] = @"unavailable";
+        results[@"API.NSTimeZone.localTimeZone"] = @"unavailable";
+      }
+    } else {
+      results[@"API.NSTimeZone.defaultTimeZone"] = @"not-configured";
+      results[@"API.NSTimeZone.systemTimeZone"] = @"not-configured";
+      results[@"API.NSTimeZone.localTimeZone"] = @"not-configured";
+    }
+
+    NSString *networkScenario = [cf_device[@"Network"] isKindOfClass:NSString.class] ? cf_device[@"Network"] : nil;
+    if (networkScenario.length > 0) {
+      if (!gModHWNetworkHookInstalled || !orig_SCNetworkReachabilityGetFlags) {
+        results[@"API.SCNetworkReachability.flags"] = @"unavailable";
+      } else if ([networkScenario isEqualToString:@"弱网测试"]) {
+        results[@"API.SCNetworkReachability.flags"] = @"partial";
+      } else {
+        SCNetworkReachabilityRef reachability = SCNetworkReachabilityCreateWithName(kCFAllocatorDefault, "example.com");
+        SCNetworkReachabilityFlags flags = 0;
+        Boolean queried = reachability && SCNetworkReachabilityGetFlags(reachability, &flags);
+        BOOL matches = NO;
+        if ([networkScenario isEqualToString:@"Wi-Fi"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) != 0 &&
+                    (flags & kSCNetworkReachabilityFlagsIsWWAN) == 0;
+        else if ([networkScenario isEqualToString:@"蜂窝网络"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) != 0 &&
+                    (flags & kSCNetworkReachabilityFlagsIsWWAN) != 0;
+        else if ([networkScenario isEqualToString:@"离线测试"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) == 0;
+        results[@"API.SCNetworkReachability.flags"] = HookSelfTestResult(matches);
+        if (reachability) CFRelease(reachability);
+      }
+    } else {
+      results[@"API.SCNetworkReachability.flags"] = @"not-configured";
+    }
   }
   return [results copy];
 }
@@ -1510,6 +1699,7 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
   MobileGestaltHooker();
   hook_sysctlbyname();
   hook_sysctl();
+  HookLocaleAndNetworkEnvironment();
   hook_test_device_metrics();
   hook_uname();
   CTMobileEquipmentInfo_setIMEI();

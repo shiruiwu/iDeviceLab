@@ -514,7 +514,8 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
     NSSet *stringKeys = [NSSet setWithArray:@[
         @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
         @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
-        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber"
+        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber",
+        @"Language", @"Region", @"TimeZone", @"Network"
     ]];
     NSSet *booleanKeys = [NSSet setWithArray:@[
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData"
@@ -562,6 +563,14 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
                 NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"+()- ."];
                 valid = digits.length >= 3 && digits.length <= 20 &&
                     [text rangeOfCharacterFromSet:[allowed invertedSet]].location == NSNotFound;
+            } else if ([rawKey isEqualToString:@"Language"]) {
+                valid = [@[@"zh-Hans", @"zh-Hant", @"en", @"ja", @"ko"] containsObject:text];
+            } else if ([rawKey isEqualToString:@"Region"]) {
+                valid = [@[@"CN", @"US", @"JP", @"KR", @"GB", @"HK", @"TW"] containsObject:text];
+            } else if ([rawKey isEqualToString:@"TimeZone"]) {
+                valid = [NSTimeZone timeZoneWithName:text] != nil;
+            } else if ([rawKey isEqualToString:@"Network"]) {
+                valid = [@[@"Wi-Fi", @"蜂窝网络", @"离线测试", @"弱网测试"] containsObject:text];
             }
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 格式无效。", rawKey];
@@ -838,7 +847,8 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
                                 ([result isEqualToString:@"type-mismatch"] ? @"失败（接口返回类型与配置格式不同）" :
                                  ([result isEqualToString:@"value-mismatch"] ? @"失败（接口返回了值，但与配置不一致）" :
                                   ([result isEqualToString:@"no-answer"] ? @"失败（接口未返回值；配置替换未生效）" :
-                                   ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）")))));
+                                    ([result isEqualToString:@"partial"] ? @"部分生效（网络标记可模拟；不包含限速或丢包）" :
+                                     ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）"))))));
         [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
     }
     output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",

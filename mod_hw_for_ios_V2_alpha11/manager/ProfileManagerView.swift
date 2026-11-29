@@ -420,7 +420,7 @@ struct ProfileManagerView: View {
         } header: {
             Text("环境参数")
         } footer: {
-            Text("型号、系统版本和网络选项用于记录测试场景；经纬度会在应用 Hook 后用于目标进程的 CoreLocation 坐标读取，不会改变系统定位设置。")
+            Text("语言、地区、时区和网络场景会按目标 App 进程内可读取的系统接口应用。网络选项只模拟 SCNetworkReachability 状态；弱网选项不会实际限速或丢包，也不会切换手机的 Wi‑Fi/蜂窝网络。经纬度会用于目标进程的 CoreLocation 读取，不改变系统定位设置。")
         }
     }
 
