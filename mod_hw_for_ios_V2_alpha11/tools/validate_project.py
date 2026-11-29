@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build26.ipa" in ipa and "CURRENT_PROJECT_VERSION=26" in ipa and
+check("mod_hw_manager_trollstore_build27.ipa" in ipa and "CURRENT_PROJECT_VERSION=27" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build26 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build27 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -203,11 +203,17 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 26;" in project, "Manager project build number is 26")
+check("CURRENT_PROJECT_VERSION = 27;" in project, "Manager project build number is 27")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
 profile_store = (ROOT / "manager/ProfileStore.swift").read_text()
+check("onOpenCleanup" in profile_view and "showingCleanupModule" in manager and
+      "本地数据按整个 App 容器清理，不支持逐项勾选" in manager and
+      'cleanupScopeRow("App 安装记录", result: "保留"' in manager and
+      'cleanupScopeRow("iOS 容器注册信息", result: "保留"' in manager and
+      'cleanupScopeRow("系统权限及运行服务", result: "保留"' in manager,
+      "Manager exposes backup-first scoped cleanup and states preserved iOS records and services")
 app_entry = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
 check("ZIPFoundation" in project and "weichsel/ZIPFoundation.git" in project and "0.9.20" in project,
       "IPA editor ZIP archive dependency is pinned to the iOS 12+ compatible ZIPFoundation 0.9.20 package")

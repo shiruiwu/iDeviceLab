@@ -133,17 +133,25 @@ struct ContentView: View {
     @State private var exportAsPerAppProfile = false
     @State private var operationRecords: [MaintenanceRecord] = []
     @State private var recordFilter = "全部"
+    @State private var showingCleanupModule = false
 
     var body: some View {
-        ProfileManagerView(
-            availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
-            appListStatus: appInventoryStatus,
-            isLoadingApps: appsLoading,
-            onRefreshApps: { checkCore() },
-            onOperation: { action, success, detail in
-                recordOperation(action, target: "改机管理", success: success, detail: detail)
+        Group {
+            if showingCleanupModule {
+                NavigationView { cleanupPage }
+            } else {
+                ProfileManagerView(
+                    availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
+                    appListStatus: appInventoryStatus,
+                    isLoadingApps: appsLoading,
+                    onRefreshApps: { checkCore() },
+                    onOperation: { action, success, detail in
+                        recordOperation(action, target: "改机管理", success: success, detail: detail)
+                    },
+                    onOpenCleanup: { showingCleanupModule = true }
+                )
             }
-        )
+        }
         .environmentObject(profileStore)
         .tint(Color(red: 0.10, green: 0.43, blue: 0.92))
         .task {
@@ -569,7 +577,22 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 13) {
                             Text("清理目标").font(.headline)
                             appTargetPicker
-                            Label("清理 Documents、Library、Caches 等容器内容", systemImage: "checkmark.circle.fill").foregroundStyle(.blue)
+                            Divider()
+                            HStack {
+                                Text("数据项").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("处理方式").font(.subheadline.weight(.semibold))
+                            }
+                            cleanupScopeRow("本地聊天记录及 App 数据", result: "清理")
+                            cleanupScopeRow("App 内图片、视频、下载文件", result: "清理")
+                            cleanupScopeRow("缓存、临时文件", result: "清理")
+                            cleanupScopeRow("本地数据库、偏好设置", result: "清理")
+                            cleanupScopeRow("App 私有 Keychain 条目", result: "下次启动清理", preserved: false)
+                            cleanupScopeRow("App 安装记录", result: "保留", preserved: true)
+                            cleanupScopeRow("iOS 容器注册信息", result: "保留", preserved: true)
+                            cleanupScopeRow("系统权限及运行服务", result: "保留", preserved: true)
+                            Text("本地数据按整个 App 容器清理，不支持逐项勾选。只清理保存在 App 私有容器中的文件；系统照片图库、共享容器、App Groups、iCloud 同步数据和服务端记录不在范围内。")
+                                .font(.footnote).foregroundStyle(.secondary)
                             Label("清理前自动备份并校验 SHA-256", systemImage: "checkmark.shield.fill").foregroundStyle(.blue)
                             Label("失败时从清理前快照自动回滚", systemImage: "arrow.uturn.backward.circle.fill").foregroundStyle(.blue)
                             Divider()
@@ -610,6 +633,30 @@ struct ContentView: View {
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    showingCleanupModule = false
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+            }
+        }
+    }
+
+    private func cleanupScopeRow(_ title: String, result: String, preserved: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.subheadline)
+            Spacer(minLength: 8)
+            Text(result)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(preserved ? Color.green : Color(red: 0.12, green: 0.52, blue: 0.31))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background((preserved ? Color.green : Color.mint).opacity(0.14))
+                .clipShape(Capsule())
+        }
+        .padding(.vertical, 3)
     }
 
         private var appTargetPicker: some View {

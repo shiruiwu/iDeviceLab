@@ -16,6 +16,7 @@ struct ProfileManagerView: View {
     var isLoadingApps = false
     var onRefreshApps: (() -> Void)? = nil
     var onOperation: ((String, Bool, String) -> Void)? = nil
+    var onOpenCleanup: (() -> Void)? = nil
     @EnvironmentObject private var store: ProfileStore
     @State private var alertMessage: String?
     @State private var newAppName = ""
@@ -200,6 +201,11 @@ struct ProfileManagerView: View {
                 Text("设备参数与 Hook 测试标识").font(.caption).opacity(0.85)
             }
             Spacer()
+            Button { onOpenCleanup?() } label: {
+                Image(systemName: "sparkles").font(.headline).padding(11)
+                    .background(Color.white.opacity(0.20)).clipShape(Circle()).foregroundColor(.white)
+            }
+            .accessibilityLabel("清理中心")
             Button { store.addProfile() } label: {
                 Image(systemName: "plus").font(.headline).padding(10)
                     .background(.white.opacity(0.18), in: Circle())
