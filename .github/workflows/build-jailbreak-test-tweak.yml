@@ -1,10 +1,13 @@
-name: Build JailbreakTestTweak DEB
+name: Build focused jailbreak compatibility tweak
 on:
   workflow_dispatch:
   push:
     branches: [jailbreak-test-diagnostics]
     paths:
-      - 'JailbreakTestTweak/**'
+      - 'JailbreakTestTweak/Tweak.xm'
+      - 'JailbreakTestTweak/Makefile'
+      - 'JailbreakTestTweak/control'
+      - 'JailbreakTestTweak/build-deb.sh'
       - '.github/workflows/build-jailbreak-test-tweak.yml'
 permissions:
   contents: read
@@ -24,15 +27,14 @@ jobs:
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
           git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
           rsync -a "$RUNNER_TEMP/theos-sdks/" "$GITHUB_WORKSPACE/theos/sdks/"
-      - name: Validate project and scripts
+      - name: Validate focused tweak
         run: |
           set -euo pipefail
           cd JailbreakTestTweak
-          chmod 0755 bin/jbt-report build-deb.sh layout/DEBIAN/postinst layout/DEBIAN/prerm
           bash -n build-deb.sh
-          sh -n layout/DEBIAN/postinst layout/DEBIAN/prerm bin/jbt-report
-          plutil -lint JailbreakTestTweak.plist ReportServer/com.idevelab.jbt-reportd.plist Viewer/Info.plist Viewer/JailbreakTest.xcodeproj/project.pbxproj
-          xcodebuild -list -project Viewer/JailbreakTest.xcodeproj
+          plutil -lint JailbreakTestTweak.plist
+          grep -q 'gEnabled = YES' Tweak.xm
+          grep -q 'com.kuaishou.nebula' Tweak.xm
       - name: Build and inspect Rootless DEB
         run: |
           set -euo pipefail

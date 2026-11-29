@@ -91,50 +91,7 @@ static BOOL SendAll(int fd, const void *bytes, size_t length) {
  * the report file. No LAN listener or external network connection is opened.
  */
 static void Record(NSString *kind, NSString *value, NSString *action) {
-    if (gWriting) return;
-    gWriting = YES;
-    @autoreleasepool {
-        NSString *safeValue = value ?: @"";
-        if (safeValue.length > 256) {
-            safeValue = [[safeValue substringToIndex:256] stringByAppendingString:@"…"];
-        }
-        NSDictionary *event = @{
-            @"time": @([[NSDate date] timeIntervalSince1970]),
-            @"kind": kind ?: @"unknown",
-            @"value": safeValue,
-            @"action": action ?: @"observed"
-        };
-        NSData *body = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
-        if (body && body.length < 1800) {
-            int fd = socket(AF_INET, SOCK_STREAM, 0);
-            if (fd >= 0) {
-                struct timeval timeout = {0, 300000};
-                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-                struct sockaddr_in address;
-                memset(&address, 0, sizeof(address));
-                address.sin_family = AF_INET;
-                address.sin_port = htons(38491);
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
-                    char header[256];
-                    int headerLength = snprintf(header, sizeof(header),
-                        "POST /event HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                        "Content-Type: application/json\r\nContent-Length: %lu\r\n"
-                        "Connection: close\r\n\r\n", (unsigned long)body.length);
-                    if (headerLength > 0 &&
-                        SendAll(fd, header, (size_t)headerLength) &&
-                        SendAll(fd, body.bytes, body.length)) {
-                        shutdown(fd, SHUT_WR);
-                        char response[128];
-                        (void)recv(fd, response, sizeof(response), 0);
-                    }
-                }
-                close(fd);
-            }
-        }
-    }
-    gWriting = NO;
+    (void)kind; (void)value; (void)action;
 }
 
 static NSString *StringFromPath(const char *path) {
@@ -260,8 +217,7 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
-        NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
-        gEnabled = [config[@"enabled"] boolValue];
+        gEnabled = YES;
         %init(JBTObjC);
         %init;
         Record(@"module", @"JailbreakTestTweak", gEnabled ? @"test-hooks-enabled" : @"observe-only");
