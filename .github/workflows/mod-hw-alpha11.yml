@@ -53,6 +53,7 @@ jobs:
           bash -n scripts/backup-app-container.sh
           bash -n scripts/restore-app-container.sh
           bash -n scripts/cleanup-app-container.sh
+          sh -n scripts/queue-keychain-cleanup.sh
           bash -n scripts/verify-app-container-backup.sh
           bash -n scripts/selftest-device.sh
           sh -n scripts/acceptance-iphone12.sh
@@ -68,10 +69,10 @@ jobs:
       - name: Build unsigned TrollStore IPA
         run: bash scripts/build-trollstore-ipa.sh
 
-      - name: Verify production TrollStore IPA Build32 and App Group bridge
+      - name: Verify production TrollStore IPA Build33 and App Group bridge
         run: |
           set -euo pipefail
-          IPA=release/mod_hw_manager_trollstore_build32.ipa
+          IPA=release/mod_hw_manager_trollstore_build33.ipa
           test -s "$IPA"
           unzip -t "$IPA"
           TMP="$(mktemp -d)"
@@ -83,7 +84,7 @@ jobs:
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
           MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")
           test "$BUNDLE_ID" = "com.modhw.manager"
-          test "$BUILD" = "32"
+          test "$BUILD" = "33"
           test "$MIN_OS" = "16.0"
           EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           file "$APP/$EXECUTABLE" | grep -q Mach-O
@@ -95,7 +96,7 @@ jobs:
           assert not e.get("com.apple.private.security.no-sandbox",False),e
           assert e.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],e
           assert not e.get("platform-application",False),e
-          print("TrollStore Build32 bundle, arm64 binary, standard sandbox and Core-shared App Group verified")
+          print("TrollStore Build33 bundle, arm64 binary, standard sandbox and Core-shared App Group verified")
           PY
 
       - name: Build rootless config and app-backup tools DEB
@@ -134,6 +135,7 @@ jobs:
               'var/jb/usr/bin/mod-hw-app-backup',
               'var/jb/usr/bin/mod-hw-app-restore',
               'var/jb/usr/bin/mod-hw-app-clean',
+              'var/jb/usr/bin/mod-hw-app-keychain-enqueue',
               'var/jb/usr/bin/mod-hw-app-backup-verify',
               'var/jb/usr/bin/mod-hw-selftest',
               'var/jb/usr/bin/mod-hw-acceptance-iphone12',
@@ -142,7 +144,7 @@ jobs:
               'var/jb/usr/bin/mod-hw-container-path',
           }
           assert expected.issubset(installed), sorted(installed)
-          print('DEB ar members, architecture, dependency, and all twelve installed tools verified')
+          print('DEB ar members, architecture, dependency, and all thirteen installed tools verified')
           PY
 
       - name: Build and ad-hoc sign Alpha11 Core rootless DEB
@@ -202,9 +204,9 @@ jobs:
       - name: Upload IPA, Core, and diagnostics DEB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mod-hw-v2-final-safe-builds-build32-app-group
+          name: mod-hw-v2-final-safe-builds-build33-app-group
           path: |
-            mod_hw_for_ios_V2_alpha11/release/mod_hw_manager_trollstore_build32.ipa
+            mod_hw_for_ios_V2_alpha11/release/mod_hw_manager_trollstore_build33.ipa
             mod_hw_for_ios_V2_alpha11/release/idevelab-core-alpha11.deb
             mod_hw_for_ios_V2_alpha11/release/mod_hw_for_ios_V2_diagnostics_FINAL.deb
           if-no-files-found: error

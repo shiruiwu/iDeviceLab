@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build32.ipa" in ipa and "CURRENT_PROJECT_VERSION=32" in ipa and "Set :CFBundleVersion 32" in ipa and
+check("mod_hw_manager_trollstore_build33.ipa" in ipa and "CURRENT_PROJECT_VERSION=33" in ipa and "Set :CFBundleVersion 33" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build32 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build33 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -108,6 +108,12 @@ check("Version: 2.0.3~alpha11" in control, "Existing Alpha11 tweak package metad
 resolver_header = (ROOT / "core/container_lookup.h").read_text() if (ROOT / "core/container_lookup.h").is_file() else ""
 check("dataContainerURL" in resolver_header and "MCMAppDataContainer" in resolver_header and "MCMMetadataIdentifier" in resolver_header and "contentsOfDirectoryAtPath" not in resolver_header, "Target app container uses LaunchServices first, with MobileContainerManager fallback and metadata validation")
 check(all("mod-hw-container-path" in (ROOT / "scripts" / f).read_text() and 'for META in "$APP_ROOT"' not in (ROOT / "scripts" / f).read_text() for f in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh")), "Backup, cleanup, and restore share verified point lookup")
+queue_script = ROOT / "scripts/queue-keychain-cleanup.sh"
+check(queue_script.is_file() and '"$RESOLVER" "$BUNDLE_ID"' in queue_script.read_text() and
+      '"$RESOLVER" --executable "$BUNDLE_ID"' in queue_script.read_text() and
+      'chown "$MOBILE_UID:$MOBILE_GID" "$STATUS_DIR"' in queue_script.read_text() and
+      '状态文件类型不安全' in queue_script.read_text(),
+      "Keychain queue resolves the same registered container and repairs only its dedicated status directory")
 check("ResolveInstalledAppExecutable" in resolver_header and "--executable" in (ROOT / "core/container_path.m").read_text() and all("--executable" in (ROOT / "scripts" / f).read_text() and "BUNDLE_ROOT" not in (ROOT / "scripts" / f).read_text() for f in ("cleanup-app-container.sh", "restore-app-container.sh")), "Cleanup and restore resolve the installed executable through LaunchServices without scanning Bundle/Application")
 check("THEOS_PACKAGE_SCHEME = rootless" in makefile, "Rootless Theos package scheme")
 check("src/captain_hook/hook.mm" in makefile, "Original hook source remains in target")
@@ -200,14 +206,14 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
       "com.modhw.ios.hook-status" in helper_text and "HookRuntimeStatus" in helper_text,
       "Hook retrieves its validated per-app profile through an authenticated helper and reports runtime state")
-for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup-config.sh", "cleanup-app-container.sh",
+for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup-config.sh", "cleanup-app-container.sh", "queue-keychain-cleanup.sh",
                     "diagnose-config.sh", "diagnose-keychain-access.sh", "maintenance-dispatch.sh",
                     "restore-app-container.sh", "restore-config.sh", "selftest-device.sh", "verify-app-container-backup.sh"):
     script_text = (ROOT / "scripts" / script_name).read_text()
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 32;" in project, "Manager project build number is 32")
+check("CURRENT_PROJECT_VERSION = 33;" in project, "Manager project build number is 33")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -266,10 +272,11 @@ check("mod-hw-maintenance" in package_builder and "maintenance-dispatch.sh" in p
       "Rootless utility DEB packages the fixed-command terminal fallback dispatcher")
 check('acceptance-iphone12' in manager and "运行 iPhone 12 / iOS 16.2 最终验收" in manager,
       "Manager exposes the final read-only iPhone 12 acceptance gate")
-for script_name in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
+for script_name in ("backup-app-container.sh", "cleanup-app-container.sh", "queue-keychain-cleanup.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
     script_text = (ROOT / "scripts" / script_name).read_text()
-    check("/usr/bin/stat -f" in script_text and "stat -f" in script_text,
-          f"{script_name} explicitly uses the iOS BSD stat binary despite the Core GNU-first PATH")
+    if script_name != "cleanup-app-container.sh":
+        check("/usr/bin/stat -f" in script_text and "stat -f" in script_text,
+              f"{script_name} explicitly uses the iOS BSD stat binary despite the Core GNU-first PATH")
     check(not re.search(r"(?<!/)\bstat\s+-f", script_text),
           f"{script_name} does not accidentally invoke GNU stat with BSD format flags")
 
@@ -282,10 +289,9 @@ check("MaintenanceClient.request" in manager and "managerPID" in manager and
       "helperPaired" in manager and "performMaintenance" in manager and "managerContainer" not in manager,
       "Sandboxed Manager uses the explicitly entitled shared App Group token and gates destructive actions behind explicit confirmation")
 check('static NSDictionary *QueueKeychainCleanup(NSString *bundleID)' in helper_text and
-      'WriteMobilePlist(requestPath, request, mobile->pw_uid, mobile->pw_gid)' in helper_text and
-      'WriteMobilePlist(statusPath, status, mobile->pw_uid, mobile->pw_gid)' in helper_text and
-      '没有清理 App 数据' in helper_text,
-      "Keychain retry queues a private Keychain task without clearing the app container")
+      'mod-hw-app-keychain-enqueue' in helper_text and 'RunFixedTool' in helper_text and
+      'MCMMetadataIdentifier' not in helper_text[helper_text.index('static NSDictionary *QueueKeychainCleanup'):helper_text.index('static BOOL ApplyHookProfile')],
+      "Keychain retry uses the same verified container resolver as the cleaner and does not re-resolve through a conflicting code path")
 check("UIPasteboard.general.string = command" in manager,
       "Manager maintenance commands can be copied for execution in the jailbreak terminal")
 check('Picker("已安装应用", selection: $maintenanceBundleID)' in manager and
@@ -372,7 +378,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.31~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.27~alpha11\'' in unified_builder and 'Version: 2.0.32~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -428,7 +434,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.26-alpha11"' in core and 'version 0.3.26-alpha11 pid=' in core,
+    check('@"version": @"0.3.27-alpha11"' in core and 'version 0.3.27-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -468,7 +474,8 @@ for path, label in [
     (restore, "Validated config restore with rollback snapshot"),
     (app_backup, "Scoped app-container backup"),
     (app_restore, "Guarded app-container restore with rollback"),
-    (app_cleanup, "Backup-first scoped app-container cleanup"),
+    (app_cleanup, "Scoped app-container cleanup"),
+    (ROOT / "scripts/queue-keychain-cleanup.sh", "Verified private Keychain queue tool"),
     (app_verify, "App-container backup integrity verifier"),
     (keychain_diag, "Read-only signed Keychain entitlement diagnostic"),
     (selftest, "Non-destructive on-device self-test"),
@@ -482,7 +489,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.31~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.32~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -554,15 +561,16 @@ if app_cleanup.is_file():
           'VERIFIED_MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")"' in src and
           'plutil -extract MCMMetadataIdentifier' not in src and '清理后仍有本地数据项目' in src,
           "App cleanup verifies the preserved MCM marker through the Foundation-backed resolver")
-    check("queue_keychain_cleanup()" in src and "Keychain 私有条目已排队" in src and
+    check("mod-hw-app-keychain-enqueue" in src and
           "Keychain 清理未能排队；本地容器已清理" in src and
-          "chown mobile:mobile \"$STATUS_DIR\"" in src and "chmod 0700 \"$STATUS_DIR\"" in src,
-          "App cleanup repairs safe status-directory ownership and reports Keychain queue failure separately")
+          "Keychain 清理任务已排队" not in src,
+          "App cleanup delegates Keychain queuing to the shared tool and never claims success unconditionally")
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
-    check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in src and
-          '<key>state</key><string>pending</string>' in src and 'chmod 0600 "$STATUS_TMP"' in src,
-          "App cleanup publishes a mobile-readable pending Keychain status record after clearing local data")
+    queue_src = (ROOT / "scripts/queue-keychain-cleanup.sh").read_text()
+    check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in queue_src and
+          '<key>state</key><string>pending</string>' in queue_src and 'chmod 0600 "$STATUS_TMP"' in queue_src,
+          "Shared queue tool publishes a mobile-readable pending record after resolving the same target container")
 
 helper_source = (ROOT / "core/maintenance_helper.m").read_text()
 core_source = (ROOT / "core/main.m").read_text()
@@ -615,6 +623,8 @@ check('mod-hw-config-backup' in package_builder and 'mod-hw-config-restore' in p
       "Rootless utility DEB packages config backup and restore commands")
 check('mod-hw-app-backup' in package_builder and 'mod-hw-app-restore' in package_builder and 'mod-hw-app-clean' in package_builder and 'mod-hw-app-backup-verify' in package_builder and 'mod-hw-selftest' in package_builder and 'mod-hw-keychain-diagnose' in package_builder,
       "Rootless utility DEB packages app-container backup and verification commands")
+check('queue-keychain-cleanup.sh' in package_builder and 'mod-hw-app-keychain-enqueue' in package_builder,
+      "Diagnostics DEB installs the shared Keychain queue tool used by both Manager and cleaner")
 check("Depends: coreutils" in package_builder and "procps" not in package_builder, "Backup/restore tooling avoids an unavailable procps package dependency")
 
 for rel in [

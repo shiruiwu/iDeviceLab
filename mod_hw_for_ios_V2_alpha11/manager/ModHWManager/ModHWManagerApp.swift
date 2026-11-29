@@ -1274,6 +1274,8 @@ struct ContentView: View {
                             .trimmingCharacters(in: .whitespacesAndNewlines)
                         if queued.ok && queued.pending == true {
                             maintenanceResult += "\n\nRoot Helper 已补充排队 Keychain 清理。打开目标 App 一次后，再检查结果。\n\(queuedDetail)"
+                        } else if queued.ok {
+                            maintenanceResult += "\n\n\(queuedDetail)"
                         } else {
                             maintenanceResult += "\n\nKeychain 仍未排队；App 本地数据已清理。\n\(queuedDetail)"
                         }
