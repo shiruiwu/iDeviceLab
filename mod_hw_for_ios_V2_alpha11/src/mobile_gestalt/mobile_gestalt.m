@@ -1311,6 +1311,33 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
   return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
+static void ReportKeychainCleanupCompletion(NSString *bundleID, NSString *requestID, BOOL success) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return;
+  struct timeval timeout = {.tv_sec = 1, .tv_usec = 0};
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+  struct sockaddr_in address = {0};
+  address.sin_len = sizeof(address);
+  address.sin_family = AF_INET;
+  address.sin_port = htons(18081);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+    NSString *target = [NSString stringWithFormat:@"/keychain-report?bundleID=%@&requestID=%@&success=%d", bundleID, requestID, success];
+    NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
+    const char *bytes = request.UTF8String;
+    size_t remaining = strlen(bytes);
+    while (remaining > 0) {
+      ssize_t sent = send(fd, bytes, remaining, 0);
+      if (sent < 0 && errno == EINTR) continue;
+      if (sent <= 0) break;
+      bytes += sent;
+      remaining -= (size_t)sent;
+    }
+  }
+  close(fd);
+}
+
 typedef CFTypeRef (*ModHWSecTaskCreateFromSelfFn)(CFAllocatorRef allocator);
 typedef CFTypeRef (*ModHWSecTaskCopyValueForEntitlementFn)(CFTypeRef task, CFStringRef entitlement, CFErrorRef *error);
 
@@ -1351,9 +1378,26 @@ static void ProcessPendingKeychainCleanup(void) {
     NSString *requestPath = [cacheDirectory stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
     NSString *resultPath = [cacheDirectory stringByAppendingPathComponent:@".modhw-keychain-clean.result.plist"];
     struct stat requestStat;
-    if (lstat(requestPath.fileSystemRepresentation, &requestStat) != 0 ||
-        !S_ISREG(requestStat.st_mode) || requestStat.st_uid != getuid() ||
-        (requestStat.st_mode & 0777) != 0600) return;
+    if (lstat(requestPath.fileSystemRepresentation, &requestStat) != 0) {
+      // Recover a result left by an older Hook build that wrote only inside
+      // the protected app container and could not report it to Core.
+      struct stat oldResultStat;
+      if (lstat(resultPath.fileSystemRepresentation, &oldResultStat) == 0 &&
+          S_ISREG(oldResultStat.st_mode) && oldResultStat.st_uid == getuid() &&
+          (oldResultStat.st_mode & 0777) == 0600) {
+        NSDictionary *oldResult = [NSDictionary dictionaryWithContentsOfFile:resultPath];
+        if ([oldResult isKindOfClass:NSDictionary.class] && [oldResult[@"bundleIdentifier"] isEqualToString:bundleID]) {
+          NSString *oldRequestID = oldResult[@"requestID"];
+          if (
+            IsValidKeychainCleanupRequestID(oldRequestID)) {
+            BOOL oldSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
+            ReportKeychainCleanupCompletion(bundleID, oldRequestID, oldSuccess);
+          }
+        }
+      }
+      return;
+    }
+    if (!S_ISREG(requestStat.st_mode) || requestStat.st_uid != getuid() || (requestStat.st_mode & 0777) != 0600) return;
 
     NSDictionary *request = [NSDictionary dictionaryWithContentsOfFile:requestPath];
     if (![request isKindOfClass:NSDictionary.class] ||
@@ -1414,6 +1458,9 @@ static void ProcessPendingKeychainCleanup(void) {
       [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
                                        ofItemAtPath:resultPath error:nil];
       unlink(requestPath.fileSystemRepresentation);
+      // Mirror completion to Core so Root Helper does not need to enumerate
+      // the protected Data/Application directory.
+      ReportKeychainCleanupCompletion(bundleID, requestID, overallSuccess);
       NSLog(@"[mod_hw] Keychain cleanup %@ for %@ (private app-ID group only).",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {
