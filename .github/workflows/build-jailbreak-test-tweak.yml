@@ -1,0 +1,51 @@
+name: Build JailbreakTestTweak DEB
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [mod-hw-alpha11]
+    paths:
+      - 'JailbreakTestTweak/**'
+      - '.github/workflows/build-jailbreak-test-tweak.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jailbreak-test-tweak-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: brew install ldid dpkg
+      - name: Install Theos and SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          rsync -a "$RUNNER_TEMP/theos-sdks/" "$GITHUB_WORKSPACE/theos/sdks/"
+      - name: Build standalone Rootless DEB
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -euo pipefail
+          cd JailbreakTestTweak
+          chmod 0755 bin/jbt-report
+          make clean package FINALPACKAGE=1
+          PKG="$(find packages -maxdepth 1 -name '*.deb' -print -quit)"
+          test -n "$PKG"
+          dpkg-deb --info "$PKG"
+          dpkg-deb --contents "$PKG"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp "$PKG" "$GITHUB_WORKSPACE/dist/JailbreakTestTweak.deb"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JailbreakTestTweak-deb
+          path: dist/JailbreakTestTweak.deb
+          if-no-files-found: error
+          retention-days: 14
