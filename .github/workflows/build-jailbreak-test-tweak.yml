@@ -8,6 +8,7 @@ on:
       - 'JailbreakTestTweak/Makefile'
       - 'JailbreakTestTweak/control'
       - 'JailbreakTestTweak/build-deb.sh'
+      - 'JailbreakTestTweak/layout/DEBIAN/**'
       - '.github/workflows/build-jailbreak-test-tweak.yml'
 permissions:
   contents: read
