@@ -56,11 +56,17 @@ queue_keychain_cleanup() {
   MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
   MOBILE_GID="$(id -g mobile 2>/dev/null || echo invalid)"
   [ "$MOBILE_UID" != invalid ] && [ "$MOBILE_GID" != invalid ] || return 1
+  PREFERENCES_DIR='/var/mobile/Library/Preferences'
+  [ -d "$PREFERENCES_DIR" ] && [ ! -L "$PREFERENCES_DIR" ] || return 1
+  [ "$(/usr/bin/stat -f '%u:%g' "$PREFERENCES_DIR" 2>/dev/null || echo invalid)" = "$MOBILE_UID:$MOBILE_GID" ] || return 1
+  if [ -L "$STATUS_DIR" ] || { [ -e "$STATUS_DIR" ] && [ ! -d "$STATUS_DIR" ]; }; then return 1; fi
+  mkdir -p "$STATUS_DIR" || return 1
   [ -d "$STATUS_DIR" ] && [ ! -L "$STATUS_DIR" ] || return 1
+  chown mobile:mobile "$STATUS_DIR" && chmod 0700 "$STATUS_DIR" || return 1
   [ "$(/usr/bin/stat -f '%u:%g:%Lp' "$STATUS_DIR" 2>/dev/null || echo invalid)" = "$MOBILE_UID:$MOBILE_GID:700" ] || return 1
   if [ -e "$STATUS_PATH" ] || [ -L "$STATUS_PATH" ]; then
     [ -f "$STATUS_PATH" ] && [ ! -L "$STATUS_PATH" ] || return 1
-    [ "$(/usr/bin/stat -f '%u:%g:%Lp' "$STATUS_PATH" 2>/dev/null || echo invalid)" = "$MOBILE_UID:$MOBILE_GID:600" ] || return 1
+    chown mobile:mobile "$STATUS_PATH" && chmod 0600 "$STATUS_PATH" || return 1
   fi
   CACHE_DIR="$MATCH/Library/Caches"
   mkdir -p "$CACHE_DIR" || return 1

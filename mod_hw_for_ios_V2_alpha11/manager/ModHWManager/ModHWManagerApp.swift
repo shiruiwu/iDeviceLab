@@ -611,7 +611,7 @@ struct ContentView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                             Label("此操作不可通过清理模块恢复", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             Divider()
-                            Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
+                            Text("清理本地数据后会尝试排队 Keychain 私有本机条目清理；请以执行结果显示的排队状态为准。共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
                                 .font(.footnote).foregroundStyle(.secondary)
                             if helperPaired && maintenanceBundleID.isEmpty {
                                 Label("请先选择目标 App", systemImage: "info.circle")
@@ -662,7 +662,7 @@ struct ContentView: View {
         } message: {
             Text(pendingMaintenanceAction == "keychain-enqueue"
                  ? "只会排队清理目标 App 私有 application-identifier 组的本机 Keychain 条目，不会清空 App 数据。请完全退出目标 App，再确认；下次启动时执行。"
-                 : "此操作会直接删除所选应用私有数据容器中的内容，不创建备份或回滚快照；之后无法通过清理模块恢复。Keychain 私有本机条目会另行排队，在目标 App 下次启动时清理；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
+                 : "此操作会直接删除所选应用私有数据容器中的内容，不创建备份或回滚快照；之后无法通过清理模块恢复。之后会尝试排队 Keychain 私有本机条目清理，只有执行结果明确显示已排队时才需要打开目标 App；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
@@ -1265,8 +1265,21 @@ struct ContentView: View {
                 }
                 let detail = detailParts.joined(separator: "\n")
                 maintenanceResult = result.ok ? detail : "操作失败：\n\(detail)"
-                if action == "clean" && result.ok {
-                    maintenanceResult += "\n\n钥匙串清理任务已排队。请打开目标 App 一次，返回管理器后点击“检查 Keychain 清理结果”。"
+                if action == "clean" && result.ok && outputText.contains("Keychain 清理未能排队") {
+                    do {
+                        let queued = try await MaintenanceClient.request(
+                            action: "keychain-enqueue", bundleID: bundleID, confirm: true
+                        )
+                        let queuedDetail = (queued.output ?? queued.error ?? "Root Helper 未返回排队结果。")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if queued.ok && queued.pending == true {
+                            maintenanceResult += "\n\nRoot Helper 已补充排队 Keychain 清理。打开目标 App 一次后，再检查结果。\n\(queuedDetail)"
+                        } else {
+                            maintenanceResult += "\n\nKeychain 仍未排队；App 本地数据已清理。\n\(queuedDetail)"
+                        }
+                    } catch {
+                        maintenanceResult += "\n\nKeychain 排队失败；App 本地数据已清理。\(error.localizedDescription)"
+                    }
                 }
                 recordOperation(action, target: bundleID.isEmpty ? archive : bundleID, success: result.ok, detail: detail)
                 if result.ok && ["backup", "restore", "clean"].contains(action) {

@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build31.ipa" in ipa and "CURRENT_PROJECT_VERSION=31" in ipa and "Set :CFBundleVersion 31" in ipa and
+check("mod_hw_manager_trollstore_build32.ipa" in ipa and "CURRENT_PROJECT_VERSION=32" in ipa and "Set :CFBundleVersion 32" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build31 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build32 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -207,7 +207,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 31;" in project, "Manager project build number is 31")
+check("CURRENT_PROJECT_VERSION = 32;" in project, "Manager project build number is 32")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -372,7 +372,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.30~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.26~alpha11\'' in unified_builder and 'Version: 2.0.31~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -482,7 +482,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.30~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.31~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -555,8 +555,9 @@ if app_cleanup.is_file():
           'plutil -extract MCMMetadataIdentifier' not in src and '清理后仍有本地数据项目' in src,
           "App cleanup verifies the preserved MCM marker through the Foundation-backed resolver")
     check("queue_keychain_cleanup()" in src and "Keychain 私有条目已排队" in src and
-          "Keychain 清理未能排队；本地容器已清理" in src,
-          "App cleanup reports local-data success separately from Keychain queue failure")
+          "Keychain 清理未能排队；本地容器已清理" in src and
+          "chown mobile:mobile \"$STATUS_DIR\"" in src and "chmod 0700 \"$STATUS_DIR\"" in src,
+          "App cleanup repairs safe status-directory ownership and reports Keychain queue failure separately")
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
     check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in src and

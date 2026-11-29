@@ -68,10 +68,10 @@ jobs:
       - name: Build unsigned TrollStore IPA
         run: bash scripts/build-trollstore-ipa.sh
 
-      - name: Verify production TrollStore IPA Build31 and App Group bridge
+      - name: Verify production TrollStore IPA Build32 and App Group bridge
         run: |
           set -euo pipefail
-          IPA=release/mod_hw_manager_trollstore_build31.ipa
+          IPA=release/mod_hw_manager_trollstore_build32.ipa
           test -s "$IPA"
           unzip -t "$IPA"
           TMP="$(mktemp -d)"
@@ -83,7 +83,7 @@ jobs:
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
           MIN_OS=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")
           test "$BUNDLE_ID" = "com.modhw.manager"
-          test "$BUILD" = "31"
+          test "$BUILD" = "32"
           test "$MIN_OS" = "16.0"
           EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           file "$APP/$EXECUTABLE" | grep -q Mach-O
@@ -95,7 +95,7 @@ jobs:
           assert not e.get("com.apple.private.security.no-sandbox",False),e
           assert e.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],e
           assert not e.get("platform-application",False),e
-          print("TrollStore Build31 bundle, arm64 binary, standard sandbox and Core-shared App Group verified")
+          print("TrollStore Build32 bundle, arm64 binary, standard sandbox and Core-shared App Group verified")
           PY
 
       - name: Build rootless config and app-backup tools DEB
@@ -202,9 +202,9 @@ jobs:
       - name: Upload IPA, Core, and diagnostics DEB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: mod-hw-v2-final-safe-builds-build31-app-group
+          name: mod-hw-v2-final-safe-builds-build32-app-group
           path: |
-            mod_hw_for_ios_V2_alpha11/release/mod_hw_manager_trollstore_build31.ipa
+            mod_hw_for_ios_V2_alpha11/release/mod_hw_manager_trollstore_build32.ipa
             mod_hw_for_ios_V2_alpha11/release/idevelab-core-alpha11.deb
             mod_hw_for_ios_V2_alpha11/release/mod_hw_for_ios_V2_diagnostics_FINAL.deb
           if-no-files-found: error
