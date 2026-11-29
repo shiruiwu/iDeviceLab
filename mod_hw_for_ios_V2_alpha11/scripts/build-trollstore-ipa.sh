@@ -22,8 +22,8 @@ if [[ ! -d "$APP" ]]; then echo "找不到构建产物：$APP" >&2; exit 3; fi
 mkdir -p "$PAYLOAD"
 ditto "$APP" "$PAYLOAD/ModHWManager.app"
 INFO="$PAYLOAD/ModHWManager.app/Info.plist"
-# Mark the production TrollStore Manager build 24.
-/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 24' "$INFO"
+# Mark the production TrollStore Manager build 30.
+/usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 30' "$INFO"
 BINARY="$PAYLOAD/ModHWManager.app/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$INFO")"
 ENTITLEMENTS="$ROOT/manager/Sandboxed.entitlements"
 if ! command -v ldid >/dev/null 2>&1; then
