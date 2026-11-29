@@ -29,8 +29,11 @@ fi
 MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '无法通过系统容器注册表唯一定位目标 App 数据容器。'
 [ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '系统解析到的目标数据容器路径不安全。'
 MARKER="$MATCH/.com.apple.mobile_container_manager.metadata.plist"
-CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MARKER" 2>/dev/null || true)"
-[ "$CURRENT_ID" = "$BUNDLE_ID" ] || fail '目标容器 Bundle ID 校验失败；未清理数据。'
+[ -f "$MARKER" ] && [ ! -L "$MARKER" ] || fail '系统解析到的目标容器缺少有效注册标记；未清理数据。'
+# mod-hw-container-path validates MCMMetadataIdentifier via Foundation. Avoid
+# plutil's raw extraction here: some jailbreak builds return no value for it.
+VERIFIED_MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '目标容器注册信息校验失败；未清理数据。'
+[ "$VERIFIED_MATCH" = "$MATCH" ] || fail '目标容器路径在校验期间发生变化；未清理数据。'
 
 STATUS_DIR='/var/mobile/Library/Preferences/com.modhw.ios.hook-status'
 STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"
@@ -40,8 +43,9 @@ STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"
 if ! find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -exec rm -rf {} +; then
   fail '清理过程中发生错误；本地数据可能已部分删除，未安排 Keychain 清理。'
 fi
-CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MARKER" 2>/dev/null || true)"
-[ "$CURRENT_ID" = "$BUNDLE_ID" ] || fail '容器注册信息校验失败；本地数据已变更，请检查目标 App。'
+[ -f "$MARKER" ] && [ ! -L "$MARKER" ] || fail '清理后目标容器注册标记异常；请检查目标 App。'
+VERIFIED_MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '清理后容器注册信息校验失败；请检查目标 App。'
+[ "$VERIFIED_MATCH" = "$MATCH" ] || fail '清理后系统解析的容器路径发生变化；请检查目标 App。'
 REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" ||
   fail '无法核验清理结果；请检查目标 App。'
 [ -z "$REMAINING" ] || fail '清理后仍有本地数据项目；请检查目标 App。'
