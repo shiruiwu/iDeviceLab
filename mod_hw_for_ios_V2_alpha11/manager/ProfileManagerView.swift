@@ -86,6 +86,21 @@ struct ProfileManagerView: View {
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(.borderedProminent)
+                    Button {
+                        onOpenCleanup?()
+                    } label: {
+                        HStack {
+                            Label("清理中心", systemImage: "sparkles")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("指定应用本地数据")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.bordered)
                     Text("\(profile.deviceModel) · iOS \(profile.iosVersion) · \(DeviceProfile.regionDisplay(profile.region))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
