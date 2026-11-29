@@ -310,7 +310,9 @@ static NSDictionary *FetchHookModelFromCore(NSString *bundleID, NSString **sourc
       ![modelString isKindOfClass:NSString.class] || modelString.length == 0 ||
       ![@[@"per-app", @"global", @"legacy"] containsObject:profileSource]) return nil;
   if (source) *source = profileSource;
-  return @{ @"ProductType": productType, @"HWModelStr": modelString };
+  // Core now returns a key-filtered, Bundle-ID-scoped profile. Keep the full
+  // response so this fallback preserves numeric test values as well as model IDs.
+  return profile;
 }
 
 static NSDictionary *FetchHookProfileFromHelper(NSString *bundleID, NSString **source) {
@@ -443,8 +445,8 @@ void initPrefFile(){
   BOOL hasModelProfile = [cf_device[@"ProductType"] isKindOfClass:NSString.class] &&
                          [cf_device[@"HWModelStr"] isKindOfClass:NSString.class];
   gModHWConfigLoaded = (cf_device != nil && cf_device.count > 0 && (hasUniqueDeviceID || hasModelProfile));
-  // Compatibility fallback for older Core builds. It intentionally contains
-  // model fields only; new helper builds supply the full validated profile.
+  // Compatibility fallback for a missing helper response. Current Core returns
+  // the complete key-filtered profile, including metrics and location fields.
   if ([gModHWConfigSource isEqualToString:@"legacy"] || !hasModelProfile) {
     NSString *coreSource = nil;
     NSDictionary *modelProfile = FetchHookModelFromCore(bundleID, &coreSource);
@@ -1365,6 +1367,8 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         float expected = batteryPercent.floatValue / 100.0f;
         results[@"API.UIDevice.batteryLevel"] = HookSelfTestResult(fabsf(actual - expected) < 0.0001f);
       }
+    } else {
+      results[@"API.UIDevice.batteryLevel"] = @"not-configured";
     }
 
     if (gModHWConfiguredMemoryBytes > 0) {
@@ -1388,6 +1392,12 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       uint64_t byMib = 0;
       int byMibResult = sysctl(mib, 2, &byMib, &length, NULL, 0);
       results[@"sysctl.HW_MEMSIZE"] = HookSelfTestResult(byMibResult == 0 && byMib == gModHWConfiguredMemoryBytes);
+#endif
+    } else {
+      results[@"API.NSProcessInfo.physicalMemory"] = @"not-configured";
+      results[@"sysctl.hw.memsize"] = @"not-configured";
+#ifdef HW_MEMSIZE
+      results[@"sysctl.HW_MEMSIZE"] = @"not-configured";
 #endif
     }
 
@@ -1414,6 +1424,9 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         }
         [manager release];
       }
+    } else {
+      results[@"API.CLLocationManager.location"] = @"not-configured";
+      results[@"API.CLLocation.coordinate"] = @"not-configured";
     }
 
     NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;

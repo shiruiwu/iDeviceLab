@@ -834,7 +834,8 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     for (NSString *key in [[fieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         NSString *result = fieldTests[key];
         NSString *resultText = [result isEqualToString:@"pass"] ? @"通过（接口返回值匹配配置）" :
-                               ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" : @"无法测试（接口不可用）");
+                               ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" :
+                                ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）"));
         [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
     }
     output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",

@@ -397,7 +397,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         for (NSString *token in tokens) {
             NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
             if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
-                ![@[@"pass", @"fail", @"unavailable"] containsObject:parts[1]] || fieldTests[parts[0]])
+                ![@[@"pass", @"fail", @"unavailable", @"not-configured"] containsObject:parts[1]] || fieldTests[parts[0]])
                 return @{ @"ok": @NO, @"error": @"Hook 字段自检项无效。" };
             fieldTests[parts[0]] = parts[1];
         }
@@ -459,7 +459,22 @@ static NSDictionary *ReadSafeModelProfile(NSString *path, BOOL requireRootOwners
         [productType rangeOfCharacterFromSet:invalidProduct].location != NSNotFound ||
         ![modelString isKindOfClass:NSString.class] || modelString.length == 0 || modelString.length > 32 ||
         [modelString rangeOfCharacterFromSet:invalidModel].location != NSNotFound) return nil;
-    return @{ @"ProductType": productType, @"HWModelStr": modelString };
+    // This Core path is also the compatibility fallback when the authenticated
+    // helper socket is unavailable. Return the complete Bundle-ID-scoped profile
+    // so battery, memory and location values are not silently lost.
+    NSSet *allowedKeys = [NSSet setWithArray:@[
+        @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
+        @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
+        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber",
+        @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData",
+        @"BatteryPercent", @"MemoryGB", @"Latitude", @"Longitude"
+    ]];
+    NSMutableDictionary *safeProfile = [NSMutableDictionary dictionary];
+    for (NSString *key in allowedKeys) {
+        id value = profile[key];
+        if (value) safeProfile[key] = value;
+    }
+    return safeProfile;
 }
 
 static NSDictionary *HookModelConfiguration(NSString *target) {
@@ -523,7 +538,7 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.17-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.18-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -558,7 +573,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.17-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.18-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }
