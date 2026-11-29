@@ -58,6 +58,30 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Build standalone profile hook
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -euo pipefail
+          cd standalone-profile-hook
+          make clean package FINALPACKAGE=1
+          PACKAGE="$(find packages -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$PACKAGE"
+          test "$(dpkg-deb -f "$PACKAGE" Package)" = "com.idevelab.profilehook"
+          test "$(dpkg-deb -f "$PACKAGE" Version)" = "1.0.0"
+          dpkg-deb --contents "$PACKAGE" | grep -F 'idevelab_profile_hook.dylib'
+          dpkg-deb --contents "$PACKAGE" | grep -F 'idevelab_profile_hook.plist'
+          mkdir -p ../release-standalone
+          cp "$PACKAGE" ../release-standalone/idevelab-profilehook_1.0.0_iphoneos-arm64.deb
+
+      - name: Upload standalone profile hook
+        uses: actions/upload-artifact@v4
+        with:
+          name: iDeviceLab-Standalone-Profile-Hook
+          path: mod_hw_for_ios_V2_alpha11/release-standalone/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build release diagnostics and Core DEBs
         run: |
           set -euo pipefail

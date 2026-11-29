@@ -1,0 +1,9 @@
+Package: com.idevelab.profilehook
+Name: iDeviceLab Standalone Profile Hook
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Standalone profile hook with a unique package identity and duplicate-hook guard.
+Maintainer: iDeviceLab
+Author: iDeviceLab
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate

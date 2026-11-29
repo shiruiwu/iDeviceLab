@@ -20,6 +20,9 @@
 
 #import <dlfcn.h>
 #import <Security/Security.h>
+#if defined(IDEVELAB_STANDALONE_PROFILE_HOOK)
+#import <mach-o/dyld.h>
+#endif
 #include <stdint.h>
 #include <string.h>
 #import <sys/stat.h>
@@ -1057,6 +1060,19 @@ static void ProcessPendingKeychainCleanup(void) {
 //////////////////////////////////////////////////////////
 // UIKit processes are admitted by the Substrate filter, but only processes with a valid profile install hooks.
 __attribute__((__constructor__)) static void _MSInitialize(void) {
+#if defined(IDEVELAB_STANDALONE_PROFILE_HOOK)
+  // The standalone package can coexist with the legacy suite package. If the
+  // legacy hook is already loaded in this process, avoid installing a second
+  // set of MobileGestalt and CoreTelephony hooks.
+  uint32_t imageCount = _dyld_image_count();
+  for (uint32_t index = 0; index < imageCount; index++) {
+    const char *imageName = _dyld_get_image_name(index);
+    if (imageName != NULL && strstr(imageName, "/mod_hw_for_ios.dylib") != NULL) {
+      NSLog(@"[iDeviceLabProfileHook] Existing mod_hw hook detected; skipping duplicate hooks.");
+      return;
+    }
+  }
+#endif
   ProcessPendingKeychainCleanup();
   initPrefFile();
   if (cf_device == nil || [cf_device count] == 0) {
