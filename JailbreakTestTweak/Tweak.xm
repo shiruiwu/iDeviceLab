@@ -23,6 +23,13 @@ static uint32_t gLastImageCount = UINT32_MAX;
 
 static BOOL MatchPath(NSString *path) {
     if (!path.length) return NO;
+    // The profile manager lives under /var/jb and must remain visible to its
+    // own checks while JBT simulates hiding other jailbreak paths.
+    if ([path rangeOfString:@"mod_hw_for_ios.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.devices.plist" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.profiles/" options:NSCaseInsensitiveSearch].location != NSNotFound) {
+        return NO;
+    }
     NSArray<NSString *> *markers = @[
         @"/Applications/Cydia.app", @"/Applications/Sileo.app",
         @"/Applications/Zebra.app", @"/Applications/Filza.app",
@@ -276,13 +283,10 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
         NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
         gEnabled = [config[@"enabled"] boolValue];
-        if (IsProfileManagerLoaded()) {
-            Record(@"module", @"JailbreakTestTweak", @"profile-manager-present-hooks-skipped");
-            NSLog(@"[JBT] Profile manager detected; skipping JBT hooks to preserve manager behavior.");
-            return;
-        }
         %init(JBTObjC);
         %init;
-        Record(@"module", @"JailbreakTestTweak", gEnabled ? @"test-hooks-enabled" : @"observe-only");
+        BOOL managerLoaded = IsProfileManagerLoaded();
+        Record(@"module", @"JailbreakTestTweak", managerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
+        if (managerLoaded) NSLog(@"[JBT] Profile manager detected; JBT hooks remain active with manager paths exempted.");
     }
 }
