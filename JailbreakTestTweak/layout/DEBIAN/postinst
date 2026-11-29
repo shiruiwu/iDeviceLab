@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+mkdir -p /var/mobile/Library/Logs/JailbreakTestTweak
+chown mobile:mobile /var/mobile/Library/Logs/JailbreakTestTweak 2>/dev/null || true
+chmod 0700 /var/mobile/Library/Logs/JailbreakTestTweak
+CFG=/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist
+if [ ! -f "$CFG" ]; then
+cat > "$CFG" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>enabled</key><false/></dict></plist>
+EOF
+chown mobile:mobile "$CFG" 2>/dev/null || true
+chmod 0600 "$CFG"
+fi
+exit 0
