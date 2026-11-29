@@ -836,7 +836,9 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
         NSString *resultText = [result isEqualToString:@"pass"] ? @"通过（接口返回值匹配配置）" :
                                ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" :
                                 ([result isEqualToString:@"type-mismatch"] ? @"失败（接口返回类型与配置格式不同）" :
-                                 ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）")));
+                                 ([result isEqualToString:@"value-mismatch"] ? @"失败（接口返回了值，但与配置不一致）" :
+                                  ([result isEqualToString:@"no-answer"] ? @"失败（接口未返回值；配置替换未生效）" :
+                                   ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）")))));
         [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
     }
     output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",
