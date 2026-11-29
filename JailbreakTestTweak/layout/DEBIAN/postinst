@@ -12,4 +12,9 @@ EOF
 chown mobile:mobile "$CFG" 2>/dev/null || true
 chmod 0600 "$CFG"
 fi
+PLIST=/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist
+if [ -f "$PLIST" ]; then
+  /bin/launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
+  /bin/launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || true
+fi
 exit 0

@@ -1,8 +1,8 @@
 Package: com.idevelab.jailbreaktesttweak
 Name: Jailbreak Test Diagnostics
-Version: 0.1.0
+Version: 0.2.0
 Architecture: iphoneos-arm64
-Description: Bundle-scoped jailbreak detection diagnostics and controlled test hooks.
+Description: Standalone app-scoped jailbreak detection diagnostics viewer and report service.
 Maintainer: iDeviceLab
 Author: iDeviceLab
 Section: Tweaks
