@@ -854,7 +854,7 @@ static NSDictionary *QueueKeychainCleanup(NSString *bundleID) {
     NSString *output = nil;
     BOOL timedOut = NO, truncated = NO;
     int exitCode = RunFixedTool(script.fileSystemRepresentation, @[bundleID], &output, &timedOut, &truncated);
-    NSString *detail = [output stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *detail = [output stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (timedOut) return Failure(@"Keychain 排队超时；请检查目标 App 请求目录。没有确认任务已排队。");
     if (exitCode != 0) return Failure(detail.length ? detail : [NSString stringWithFormat:@"Keychain 排队工具退出，状态码 %d。没有确认任务已排队。", exitCode]);
     if (truncated) return Failure(@"Keychain 排队输出超出上限；没有确认任务已排队，请检查状态后再试。");
