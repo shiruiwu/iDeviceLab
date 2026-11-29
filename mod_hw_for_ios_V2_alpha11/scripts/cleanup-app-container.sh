@@ -153,6 +153,26 @@ chown mobile:mobile "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务�
 chmod 0600 "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务权限；已触发自动回滚。'
 mv "$REQUEST_TMP" "$REQUEST_PATH" || fail '无法发布 Keychain 清理任务；已触发自动回滚。'
 
+# Publish a mobile-readable status index. The Root Helper must not enumerate
+# app data containers on iOS versions that deny access to the Application root.
+STATUS_DIR='/var/mobile/Library/Preferences/com.modhw.ios.hook-status'
+[ -d "$STATUS_DIR" ] && [ ! -L "$STATUS_DIR" ] || fail 'Hook 状态目录不存在或不安全；已触发自动回滚。'
+[ "$(/usr/bin/stat -f '%u' "$STATUS_DIR" 2>/dev/null || echo invalid)" = "$(id -u mobile)" ] || fail 'Hook 状态目录必须由 mobile 拥有；已触发自动回滚。'
+STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"
+STATUS_TMP="$STATUS_PATH.tmp.$REQUEST_ID"
+cat > "$STATUS_TMP" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>bundleIdentifier</key><string>$BUNDLE_ID</string>
+<key>requestID</key><string>$REQUEST_ID</string>
+<key>state</key><string>pending</string>
+</dict></plist>
+EOF
+chown mobile:mobile "$STATUS_TMP" || fail '无法设置 Keychain 状态所有者；已触发自动回滚。'
+chmod 0600 "$STATUS_TMP" || fail '无法设置 Keychain 状态权限；已触发自动回滚。'
+mv "$STATUS_TMP" "$STATUS_PATH" || fail '无法发布 Keychain 状态索引；已触发自动回滚。'
+
 SUCCESS=1
 echo "App 本地数据容器清理完成：$BUNDLE_ID"
 echo "自动备份：$ARCHIVE_NAME"
