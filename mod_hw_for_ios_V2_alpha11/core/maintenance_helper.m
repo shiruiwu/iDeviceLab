@@ -842,7 +842,7 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     NSMutableArray<NSString *> *testLines = [NSMutableArray array];
     for (NSString *key in [[fieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         NSString *result = fieldTests[key];
-        NSString *resultText = [result isEqualToString:@"pass"] ? @"通过（接口返回值匹配配置）" :
+        NSString *resultText = [result isEqualToString:@"pass"] ? @"通过" :
                                ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" :
                                 ([result isEqualToString:@"type-mismatch"] ? @"失败（接口返回类型与配置格式不同）" :
                                  ([result isEqualToString:@"value-mismatch"] ? @"失败（接口返回了值，但与配置不一致）" :

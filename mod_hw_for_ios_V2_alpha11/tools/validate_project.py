@@ -26,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build25.ipa" in ipa and "CURRENT_PROJECT_VERSION=25" in ipa and
+check("mod_hw_manager_trollstore_build26.ipa" in ipa and "CURRENT_PROJECT_VERSION=26" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build25 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build26 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -203,7 +203,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 25;" in project, "Manager project build number is 25")
+check("CURRENT_PROJECT_VERSION = 26;" in project, "Manager project build number is 26")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
@@ -236,9 +236,9 @@ check("apply-profile" in profile_view and "apply-global-profile" in profile_view
 check("ProfileManagerView(" in manager and "availableApps:" in manager and "ProfileAppOption" in profile_models and "availableApps" in profile_view and "ProfileStore()" in app_entry and
       ".environmentObject(profileStore)" in app_entry and
       "应用选择与配置绑定" in profile_view and "全部参数一键随机" in profile_view and
-      "配置备份" in profile_view and "struct DeviceProfile" in profile_models and
-      "func importData" in profile_store,
-      "Original profile manager, persistent profile store, app bindings, and JSON import/export are integrated")
+      "配置备份" not in profile_view and "导入配置 JSON" not in profile_view and
+      "struct DeviceProfile" in profile_models and "func importData" in profile_store,
+      "Profile manager preserves profile storage and app bindings without import/export controls")
 check("\\\\(" not in profile_view,
       "Original profile manager interpolates profile names and app launch results correctly")
 check('case "$ACTION" in' in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
@@ -353,7 +353,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.19~alpha11\'' in unified_builder and 'Version: 2.0.18~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.19~alpha11\'' in unified_builder and 'Version: 2.0.19~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -463,7 +463,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.18~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.19~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

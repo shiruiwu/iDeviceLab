@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import UIKit
 
 private struct IPLocationEstimate: Decodable {
@@ -18,8 +17,6 @@ struct ProfileManagerView: View {
     var onRefreshApps: (() -> Void)? = nil
     var onOperation: ((String, Bool, String) -> Void)? = nil
     @EnvironmentObject private var store: ProfileStore
-    @State private var showingImporter = false
-    @State private var exportURL: URL?
     @State private var alertMessage: String?
     @State private var newAppName = ""
     @State private var newAppBundleID = ""
@@ -44,19 +41,6 @@ struct ProfileManagerView: View {
                 }
             }
             .navigationBarHidden(true)
-            .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.json]) { result in
-                do {
-                    let url = try result.get()
-                    let granted = url.startAccessingSecurityScopedResource()
-                    defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    let data = try Data(contentsOf: url)
-                    try store.importData(data)
-                    exportURL = nil
-                    alertMessage = "配置导入成功"
-                } catch {
-                    alertMessage = "导入失败：\(error.localizedDescription)"
-                }
-            }
             .alert("iDevice Lab", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -95,7 +79,7 @@ struct ProfileManagerView: View {
                     Button {
                         showingDeviceEditor = true
                     } label: {
-                        Label("编辑设备参数与 Hook 标识", systemImage: "slider.horizontal.3")
+                        Label("编辑设备参数", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
@@ -198,7 +182,6 @@ struct ProfileManagerView: View {
             testValuesSection(profile: profile)
             hookConfigurationSection(profile: profile)
             randomizationSection
-            backupSection
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -236,7 +219,6 @@ struct ProfileManagerView: View {
             testValuesSection(profile: profile)
             hookConfigurationSection(profile: profile)
             randomizationSection
-            backupSection
         }
     }
 
@@ -343,24 +325,6 @@ struct ProfileManagerView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if let boundProfile = store.profiles.first(where: { $0.id == app.profileID }) {
-                DisclosureGroup("查看绑定的配置") {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("所选机型：\(boundProfile.deviceModel)")
-                        Text("配置中的产品型号：\(boundProfile.productType ?? "未填写")")
-                        Text("测试系统：iOS \(boundProfile.iosVersion)")
-                        Text("语言 / 地区：\(boundProfile.language) / \(boundProfile.region)")
-                        Text("时区：\(boundProfile.timeZone)")
-                        Text("网络场景：\(boundProfile.network)")
-                        Text("Hook 电量目标：\(boundProfile.batteryPercent)%")
-                        Text("Hook 物理内存目标：\(boundProfile.memoryGB) GB")
-                        Text("测试坐标：\(String(format: "%.4f", boundProfile.latitude)), \(String(format: "%.4f", boundProfile.longitude))")
-                        Text("测试 UUID：\(boundProfile.testIdentifier)")
-                        Text("Hook UDID：\(boundProfile.uniqueDeviceID ?? "未填写")")
-                    }
-                    .font(.caption).foregroundColor(.secondary).padding(.vertical, 4)
-                }
-            }
         }
         .padding(.vertical, 4)
     }
@@ -378,9 +342,6 @@ struct ProfileManagerView: View {
             TextField("配置名称", text: binding(\.name, profile: profile))
             Button { store.addProfile() } label: {
                 Label("新增独立配置", systemImage: "plus.circle")
-            }
-            Button { store.duplicateSelected() } label: {
-                Label("复制当前配置", systemImage: "doc.on.doc")
             }
             Button(role: .destructive) { store.deleteSelected() } label: {
                 Label("删除当前配置", systemImage: "trash")
@@ -583,24 +544,6 @@ struct ProfileManagerView: View {
         }
     }
 
-    private var backupSection: some View {
-        Section {
-            Button { prepareExport() } label: {
-                Label("生成配置备份 JSON", systemImage: "square.and.arrow.up")
-            }
-            if let exportURL {
-                ShareLink(item: exportURL) {
-                    Label("分享 / 保存 JSON 文件", systemImage: "square.and.arrow.up.on.square")
-                }
-            }
-            Button { showingImporter = true } label: {
-                Label("导入配置 JSON", systemImage: "square.and.arrow.down")
-            }
-        } header: {
-            Text("配置备份")
-        }
-    }
-
 private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
@@ -744,18 +687,4 @@ private var header: some View {
         }
     }
 
-    private func prepareExport() {
-        guard let data = store.exportData() else {
-            alertMessage = "没有可导出的配置"
-            return
-        }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("iDeviceLab-Profiles-\(Int(Date().timeIntervalSince1970)).json")
-        do {
-            try data.write(to: url, options: .atomic)
-            exportURL = url
-        } catch {
-            alertMessage = "导出失败：\(error.localizedDescription)"
-        }
-    }
 }
