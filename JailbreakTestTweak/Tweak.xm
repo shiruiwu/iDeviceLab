@@ -119,95 +119,13 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %end
 %end
 
-%hookf(int, access, const char *path, int mode) {
-    NSString *value = StringFromPath(path);
-    if (ShouldHidePath(value, @"access")) { errno = ENOENT; return -1; }
-    return %orig;
-}
-%hookf(int, stat, const char *path, struct stat *buffer) {
-    NSString *value = StringFromPath(path);
-    if (ShouldHidePath(value, @"stat")) { errno = ENOENT; return -1; }
-    return %orig;
-}
-%hookf(int, lstat, const char *path, struct stat *buffer) {
-    NSString *value = StringFromPath(path);
-    if (ShouldHidePath(value, @"lstat")) { errno = ENOENT; return -1; }
-    return %orig;
-}
-%hookf(FILE *, fopen, const char *path, const char *mode) {
-    NSString *value = StringFromPath(path);
-    if (ShouldHidePath(value, @"fopen")) { errno = ENOENT; return NULL; }
-    return %orig;
-}
-%hookf(const char *, getenv, const char *name) {
-    const char *value = %orig;
-    NSString *key = StringFromPath(name);
-    BOOL hit = MatchEnvironmentKey(key);
-    if (hit) Record(@"getenv", key, gEnabled ? @"simulated-unset" : @"detected");
-    if (gEnabled && hit) return NULL;
-    return value;
-}
-%hookf(uint32_t, _dyld_image_count) {
-    uint32_t count = %orig;
-    if (count != gLastImageCount) {
-        gLastImageCount = count;
-        Record(@"dyld_image_count", [NSString stringWithFormat:@"%u", count], @"observed");
-    }
-    return count;
-}
-%hookf(const char *, _dyld_get_image_name, uint32_t index) {
-    const char *raw = %orig;
-    NSString *path = StringFromPath(raw);
-    BOOL hit = MatchPath(path);
-    if (hit) Record(@"dyld_image", path, gEnabled ? @"simulated-hidden" : @"detected");
-    if (gEnabled && hit) return "";
-    return raw;
-}
-%hookf(int, sysctl, int *name, u_int nameCount, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
-    int result = %orig;
-    BOOL processQuery = name && nameCount >= 3 && name[0] == CTL_KERN && name[1] == KERN_PROC;
-    if (!processQuery) return result;
-
-    NSString *mib = [NSString stringWithFormat:@"%d.%d.%d", name[0], name[1], name[2]];
-    if (result != 0 || !oldp || !oldlenp || *oldlenp < sizeof(struct kinfo_proc)) {
-        Record(@"sysctl", mib, @"observed-size-query");
-        return result;
-    }
-
-    struct kinfo_proc *items = (struct kinfo_proc *)oldp;
-    size_t count = *oldlenp / sizeof(struct kinfo_proc);
-    size_t outputCount = 0;
-    size_t hiddenCount = 0;
-    for (size_t i = 0; i < count; i++) {
-        BOOL hit = IsSuspiciousProcess(items[i].kp_proc.p_comm);
-        if (hit) {
-            NSString *process = StringFromPath(items[i].kp_proc.p_comm);
-            Record(@"sysctl", process, gEnabled ? @"simulated-hidden-process" : @"detected");
-            if (gEnabled) {
-                hiddenCount++;
-                continue;
-            }
-        }
-        if (gEnabled && outputCount != i) items[outputCount] = items[i];
-        outputCount++;
-    }
-    if (gEnabled) {
-        *oldlenp = outputCount * sizeof(struct kinfo_proc);
-        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d hidden=%zu", name[2], hiddenCount],
-            @"simulated-process-list");
-    } else {
-        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d entries=%zu", name[2], count],
-            @"observed-process-list");
-    }
-    return result;
-}
 
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
         gEnabled = YES;
         %init(JBTObjC);
-        %init;
+        // C-level function hooks temporarily disabled to isolate cross-tweak hook-chain interference.
         Record(@"module", @"JailbreakTestTweak", gEnabled ? @"test-hooks-enabled" : @"observe-only");
     }
 }
