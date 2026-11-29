@@ -29,12 +29,23 @@ mkdir -p "$BACKUP_ROOT"
   exit 7
 }
 BACKUP_OWNER="$(/usr/bin/stat -f '%u' "$BACKUP_ROOT" 2>/dev/null || echo invalid)"
-[ "$BACKUP_OWNER" = 0 ] || {
-  echo '备份目录必须由 root 拥有。' >&2
+MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
+[ "$MOBILE_UID" != invalid ] || {
+  echo '无法定位 mobile 用户；未创建备份。' >&2
   exit 7
 }
+# Older builds could leave this dedicated directory owned by mobile. Only
+# adopt a real directory owned by root or mobile; reject unexpected owners.
+case "$BACKUP_OWNER" in
+  0|"$MOBILE_UID") ;;
+  *) echo '备份目录所有者异常；仅接受 root 或 mobile，未创建备份。' >&2; exit 7 ;;
+esac
 chown root:mobile "$BACKUP_ROOT"
 chmod 0750 "$BACKUP_ROOT"
+[ "$(/usr/bin/stat -f '%u:%g:%Lp' "$BACKUP_ROOT" 2>/dev/null || echo invalid)" = "0:$(id -g mobile):750" ] || {
+  echo '无法安全设置备份目录为 root:mobile 0750；未创建备份。' >&2
+  exit 7
+}
 STAMP="$(date '+%Y%m%d-%H%M%S')"
 CONTAINER_ID="$(basename "$MATCH")"
 BASE="$BACKUP_ROOT/$BUNDLE_ID.$STAMP.$CONTAINER_ID"
