@@ -573,6 +573,22 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     maintenanceHero(title: "深度清理", subtitle: "清理指定应用的本地数据容器", symbol: "sparkles", accent: .purple)
+                    if !helperPaired {
+                        managerCard {
+                            Label("权限助手尚未配对", systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline).foregroundStyle(.orange)
+                            Text("清理操作由 Root Helper 执行。首次使用或更新管理器后，需要重新配对；完成后清理按钮才会启用。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if !helperStatus.isEmpty {
+                                Text(helperStatus).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Button(maintenanceRunning ? "正在配对…" : "配对 / 更新权限助手") {
+                                pairMaintenanceHelper()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(maintenanceRunning)
+                        }
+                    }
                     managerCard {
                         VStack(alignment: .leading, spacing: 13) {
                             Text("清理目标").font(.headline)
@@ -598,6 +614,13 @@ struct ContentView: View {
                             Divider()
                             Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
                                 .font(.footnote).foregroundStyle(.secondary)
+                            if helperPaired && maintenanceBundleID.isEmpty {
+                                Label("请先选择目标 App", systemImage: "info.circle")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            } else if helperPaired {
+                                Label("权限助手已配对，可以清理所选 App", systemImage: "checkmark.circle.fill")
+                                    .font(.footnote).foregroundStyle(.green)
+                            }
                             Button(maintenanceRunning ? "正在清理…" : "立即清理") {
                                 pendingMaintenanceAction = "clean"
                                 showMaintenanceConfirmation = true
