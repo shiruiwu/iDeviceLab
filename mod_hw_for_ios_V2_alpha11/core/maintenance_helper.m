@@ -21,6 +21,7 @@
 #include <time.h>
 #include <stdlib.h>
 #include <string.h>
+#import "container_lookup.h"
 
 #ifndef CS_VALID
 #define CS_VALID 0x0000001
@@ -728,53 +729,6 @@ static BOOL AddBundleToSubstrateFilter(NSString *bundleID, NSString **message) {
     return YES;
 }
 
-static NSString *FindUniqueAppContainer(NSString *bundleID, NSString **diagnostic) {
-    NSString *root = @"/var/mobile/Containers/Data/Application";
-    BOOL isDirectory = NO;
-    if (![NSFileManager.defaultManager fileExistsAtPath:root isDirectory:&isDirectory] || !isDirectory) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"App 数据容器根目录不存在或不可访问：%@。", root];
-        return nil;
-    }
-    NSError *listError = nil;
-    NSArray *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:&listError];
-    if (![entries isKindOfClass:NSArray.class]) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"无法枚举 App 数据容器：%@。", listError.localizedDescription ?: @"未知错误"];
-        return nil;
-    }
-    NSString *match = nil;
-    NSMutableArray<NSString *> *matches = [NSMutableArray array];
-    NSUInteger metadataCount = 0;
-    for (NSString *entry in entries) {
-        if (![entry isKindOfClass:NSString.class] || [entry hasPrefix:@"."] ||
-            [entry containsString:@"/"] || [entry containsString:@".."]) continue;
-        NSString *container = [root stringByAppendingPathComponent:entry];
-        struct stat containerStat;
-        if (lstat(container.fileSystemRepresentation, &containerStat) != 0 ||
-            !S_ISDIR(containerStat.st_mode)) continue;
-        NSString *metadataPath = [container stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
-        struct stat metadataStat;
-        if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 ||
-            !S_ISREG(metadataStat.st_mode)) continue;
-        metadataCount++;
-        NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
-        id identifier = metadata[@"MCMMetadataIdentifier"];
-        if ([identifier isKindOfClass:NSString.class] && [identifier isEqualToString:bundleID]) {
-            match = container;
-            [matches addObject:entry];
-        }
-    }
-    if (matches.count == 1) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"唯一匹配到目标 App 数据容器：%@。", matches.firstObject];
-        return match;
-    }
-    if (diagnostic) {
-        *diagnostic = [NSString stringWithFormat:@"目标 Bundle ID：%@；匹配到 %lu 个容器（必须恰好 1 个）；已扫描 %lu 个带 MCM 元数据的容器。匹配目录：%@。请确认目标 App 已安装并至少启动过一次；不会在多匹配时擅自选择。",
-                       bundleID, (unsigned long)matches.count, (unsigned long)metadataCount,
-                       matches.count ? [matches componentsJoinedByString:@", "] : @"无"];
-    }
-    return nil;
-}
-
 static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
     struct passwd *mobile = getpwnam("mobile");
@@ -792,10 +746,10 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
         status = [NSDictionary dictionaryWithContentsOfFile:statusPath];
     }
     // Preserve compatibility with earlier Hook builds if the shared Core report
-    // is not present. Newer iOS releases restrict this container enumeration.
+    // is not present. Resolve only the requested container through MobileContainerManager.
     if (![status isKindOfClass:NSDictionary.class]) {
         NSString *containerDiagnostic = nil;
-        NSString *container = FindUniqueAppContainer(bundleID, &containerDiagnostic);
+        NSString *container = ResolveAppDataContainer(bundleID, &containerDiagnostic);
         if (container) {
             NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
             NSString *legacyPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
@@ -805,7 +759,7 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
                 legacyStat.st_uid == mobile->pw_uid && (legacyStat.st_mode & 0777) == 0600)
                 status = [NSDictionary dictionaryWithContentsOfFile:legacyPath];
         } else if (containerDiagnostic) {
-            return Failure([NSString stringWithFormat:@"尚未收到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”。设备限制读取 App 沙盒（%@）；请确认 Core 服务正在运行并重新打开目标 App。", containerDiagnostic]);
+            return Failure([NSString stringWithFormat:@"尚未收到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”。系统容器注册表查询失败（%@）；请确认目标 App 已安装，再打开目标 App 后重试。", containerDiagnostic]);
         }
     }
     if (![status isKindOfClass:NSDictionary.class] ||
@@ -939,7 +893,7 @@ static NSDictionary *QueueKeychainCleanup(NSString *bundleID) {
     if (!AddBundleToSubstrateFilter(bundleID, &filterError))
         return Failure(filterError ?: @"无法将目标 App 加入 Hook 注入名单。");
     NSString *diagnostic = nil;
-    NSString *container = FindUniqueAppContainer(bundleID, &diagnostic);
+    NSString *container = ResolveAppDataContainer(bundleID, &diagnostic);
     if (!container) return Failure(diagnostic ?: @"无法唯一定位目标 App 数据容器。");
     struct stat containerStat;
     if (lstat(container.fileSystemRepresentation, &containerStat) != 0 || !S_ISDIR(containerStat.st_mode) ||

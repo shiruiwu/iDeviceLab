@@ -83,8 +83,8 @@ if helper_source.is_file():
           "posix_spawn" in helper_text and 'stringByAppendingPathComponent:@"bin/sh"' in helper_text and
           'stringByAppendingPathComponent:@"usr/bin/sh"' in helper_text and "setenv(\"PATH\"" in helper_text and
           "strerror(savedError)" in helper_text and "300.0" in helper_text and "kOutputLimit = 65536" in helper_text and
-          "FindUniqueAppContainer(NSString *bundleID, NSString **diagnostic)" in helper_text and
-          "metadataCount" in helper_text,
+          "ResolveAppDataContainer(bundleID, &containerDiagnostic)" in helper_text and
+          "container_lookup.h" in helper_text ,
           "Root Helper checks peer UID/PID and pinned code signature, runs bounded fixed tools, and caps execution/output")
     check(all(token in helper_text for token in (
           '@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"keychain-enqueue"', '@"apply-profile"',
@@ -105,6 +105,9 @@ if core_daemon.is_file():
     check(daemon.get("UserName") == "mobile" and daemon.get("GroupName") == "mobile", "Alpha11 Core runs as the unprivileged mobile user")
 
 check("Version: 2.0.3~alpha11" in control, "Existing Alpha11 tweak package metadata retained")
+resolver_header = (ROOT / "core/container_lookup.h").read_text() if (ROOT / "core/container_lookup.h").is_file() else ""
+check("MCMAppDataContainer" in resolver_header and "MCMMetadataIdentifier" in resolver_header and "contentsOfDirectoryAtPath" not in resolver_header, "Target app container uses direct MobileContainerManager lookup")
+check(all("mod-hw-container-path" in (ROOT / "scripts" / f).read_text() and 'for META in "$APP_ROOT"' not in (ROOT / "scripts" / f).read_text() for f in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh")), "Backup, cleanup, and restore share verified point lookup")
 check("THEOS_PACKAGE_SCHEME = rootless" in makefile, "Rootless Theos package scheme")
 check("src/captain_hook/hook.mm" in makefile, "Original hook source remains in target")
 hook_util_source = (ROOT / "src/cydia_substrate_hook/HookUtil.m").read_text()
@@ -367,7 +370,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.23~alpha11\'' in unified_builder and 'Version: 2.0.23~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.24~alpha11\'' in unified_builder and 'Version: 2.0.24~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -423,7 +426,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.23-alpha11"' in core and 'version 0.3.23-alpha11 pid=' in core,
+    check('@"version": @"0.3.24-alpha11"' in core and 'version 0.3.24-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -477,7 +480,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.23~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.24~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -503,7 +506,7 @@ if restore.is_file():
 
 if app_backup.is_file():
     src = app_backup.read_text()
-    check("MCMMetadataIdentifier" in src and "tar -czpf" in src and "sha256sum" in src,
+    check("mod-hw-container-path" in src and "tar -czpf" in src and "sha256sum" in src,
           "App-container backup selects one bundle ID, archives data, and records SHA-256")
     check("Keychain" in src and "App Groups" in src,
           "App-container backup documents excluded system-managed stores")
@@ -568,7 +571,7 @@ core_source = (ROOT / "core/main.m").read_text()
 hook_source = (ROOT / "src/mobile_gestalt/mobile_gestalt.m").read_text()
 check('stringByAppendingPathExtension:@"keychain.plist"' in helper_source and
       "Read the mobile-owned status mirror" in helper_source and
-      "当前没有共享状态记录" in helper_source and "FindUniqueAppContainer(bundleID, &containerDiagnostic)" not in helper_source[helper_source.find("static NSDictionary *KeychainCleanupStatus"):helper_source.find("static BOOL ApplyHookProfile")],
+      "当前没有共享状态记录" in helper_source,
       "Keychain status checks read the shared status record without enumerating app containers")
 check('HookReportValue(components, @"keychain")' in core_source and
       'keychainStatus writeToFile:keychainPath atomically:YES' in core_source and

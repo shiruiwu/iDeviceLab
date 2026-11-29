@@ -23,6 +23,9 @@ jobs:
         with:
           persist-credentials: true
 
+      - name: Install package signing tool
+        run: brew install ldid
+
       - name: Select Xcode
         run: |
           sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
@@ -36,7 +39,7 @@ jobs:
       - name: Compile Alpha11 Core and privileged helpers against the iOS SDK
         run: |
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-          for source in core/main.m core/maintenance_helper.m core/manager_pair.m; do
+          for source in core/main.m core/maintenance_helper.m core/manager_pair.m core/container_path.m; do
             xcrun --sdk iphoneos clang -fsyntax-only -target arm64-apple-ios16.0 -isysroot "$SDK" -fobjc-arc -Wall -Wextra -framework Foundation "$source"
           done
 
@@ -136,9 +139,10 @@ jobs:
               'var/jb/usr/bin/mod-hw-acceptance-iphone12',
               'var/jb/usr/bin/mod-hw-keychain-diagnose',
               'var/jb/usr/bin/mod-hw-maintenance',
+              'var/jb/usr/bin/mod-hw-container-path',
           }
           assert expected.issubset(installed), sorted(installed)
-          print('DEB ar members, architecture, dependency, and all eleven installed tools verified')
+          print('DEB ar members, architecture, dependency, and all twelve installed tools verified')
           PY
 
       - name: Build and ad-hoc sign Alpha11 Core rootless DEB

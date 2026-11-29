@@ -4,7 +4,6 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
-APP_ROOT='/var/mobile/Containers/Data/Application'
 BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 ROLLBACK_ROOT="$BACKUP_ROOT/restore-snapshots"
@@ -31,15 +30,11 @@ SAVED_BUNDLE="$(manifest_value bundle_id)" || fail '清单 Bundle ID 字段缺�
 SAVED_CONTAINER="$(manifest_value container_id)" || fail '清单容器 ID 字段缺失或重复。'
 [ "$SAVED_BUNDLE" = "$BUNDLE_ID" ] || fail '指定 Bundle ID 与备份清单不一致。'
 case "$SAVED_CONTAINER" in ''|*[!A-Za-z0-9-]*) fail '清单容器 ID 格式无效。' ;; esac
-MATCH=''; COUNT=0
-for META in "$APP_ROOT"/*/.com.apple.mobile_container_manager.metadata.plist; do
-  [ -f "$META" ] && [ ! -L "$META" ] || continue
-  IDENTIFIER="$(plutil -extract MCMMetadataIdentifier raw -o - "$META" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then MATCH="$(dirname "$META")"; COUNT=$((COUNT + 1)); fi
-done
-[ "$COUNT" -eq 1 ] || fail "目标 App 数据容器匹配数量为 $COUNT，不是唯一值。"
+[ -x "$BIN_DIR/mod-hw-container-path" ] || fail '缺少系统容器解析工具。'
+MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '无法通过系统容器注册表定位目标容器。'
 [ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标容器路径不安全。'
 [ "$(basename "$MATCH")" = "$SAVED_CONTAINER" ] || fail '当前容器 ID 与备份时不同；拒绝覆盖重装后的新容器。'
+
 APP_MATCH=''; APP_COUNT=0
 for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
   [ -f "$INFO" ] || continue

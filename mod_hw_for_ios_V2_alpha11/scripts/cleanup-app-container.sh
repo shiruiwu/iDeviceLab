@@ -5,7 +5,6 @@ set -eu
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
-APP_ROOT='/var/mobile/Containers/Data/Application'
 BUNDLE_ROOT='/var/containers/Bundle/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 SNAPSHOT_ROOT="$BACKUP_ROOT/cleanup-snapshots"
@@ -40,15 +39,9 @@ else
   [ "$KILLALL_STATUS" -eq 1 ] || fail '无法可靠确认 App 进程状态。'
 fi
 
-MATCH=''
-COUNT=0
-for META in "$APP_ROOT"/*/.com.apple.mobile_container_manager.metadata.plist; do
-  [ -f "$META" ] && [ ! -L "$META" ] || continue
-  IDENTIFIER="$(plutil -extract MCMMetadataIdentifier raw -o - "$META" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then MATCH="$(dirname "$META")"; COUNT=$((COUNT + 1)); fi
-done
-[ "$COUNT" -eq 1 ] || fail "目标数据容器匹配数量为 $COUNT，不是唯一值。"
-[ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标数据容器路径不安全。'
+[ -x "$BIN_DIR/mod-hw-container-path" ] || fail '缺少系统容器解析工具。'
+MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || fail '无法通过系统容器注册表唯一定位目标 App 数据容器。'
+[ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '系统解析到的目标数据容器路径不安全。'
 
 # Create and verify an archive before changing anything.
 BACKUP_OUTPUT="$("$BIN_DIR/mod-hw-app-backup" "$BUNDLE_ID")" || fail '自动备份失败；未清理数据。'

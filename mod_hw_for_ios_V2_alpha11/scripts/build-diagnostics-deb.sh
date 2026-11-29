@@ -4,12 +4,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$ROOT/build/diagnostics-deb"
 PKG="$WORK/pkg"
 OUT="$ROOT/release"
+SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 rm -rf "$WORK"
 mkdir -p "$PKG/DEBIAN" "$PKG/var/jb/usr/bin" "$OUT"
 cat > "$PKG/DEBIAN/control" <<'EOF'
 Package: com.modhw.ios.diagnostics
 Name: mod_hw_for_ios V2 Config Tools
-Version: 2.0.0~final6
+Version: 2.0.0~final7
 Architecture: iphoneos-arm64
 Description: Rootless config diagnostics, config backup/restore, and backup, guarded restore, and backup-first app-container cleanup tools.
 Maintainer: mod_hw_for_ios contributors
@@ -27,6 +28,10 @@ install -m 0755 "$ROOT/scripts/selftest-device.sh" "$PKG/var/jb/usr/bin/mod-hw-s
 install -m 0755 "$ROOT/scripts/acceptance-iphone12.sh" "$PKG/var/jb/usr/bin/mod-hw-acceptance-iphone12"
 install -m 0755 "$ROOT/scripts/diagnose-keychain-access.sh" "$PKG/var/jb/usr/bin/mod-hw-keychain-diagnose"
 install -m 0755 "$ROOT/scripts/maintenance-dispatch.sh" "$PKG/var/jb/usr/bin/mod-hw-maintenance"
+xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK" -fobjc-arc -Wall -Wextra -framework Foundation "$ROOT/core/container_path.m" -o "$PKG/var/jb/usr/bin/mod-hw-container-path"
+command -v ldid >/dev/null 2>&1 || { echo "缺少 ldid，无法签名 iOS 容器解析工具。" >&2; exit 3; }
+ldid -S "$PKG/var/jb/usr/bin/mod-hw-container-path"
+ldid -e "$PKG/var/jb/usr/bin/mod-hw-container-path" >/dev/null
 printf '2.0\n' > "$WORK/debian-binary"
 (cd "$PKG" && tar --format=ustar -czf "$WORK/data.tar.gz" --owner=0 --group=0 ./var)
 (cd "$PKG/DEBIAN" && tar --format=ustar -czf "$WORK/control.tar.gz" --owner=0 --group=0 .)

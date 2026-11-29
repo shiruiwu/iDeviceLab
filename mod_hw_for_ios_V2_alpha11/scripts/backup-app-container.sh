@@ -2,8 +2,9 @@
 # Create a private, timestamped archive of one installed app's data container.
 # This does not touch the app, Keychain, App Group containers, or system databases.
 set -eu
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
+BIN_DIR="$SCRIPT_DIR"
 
-APP_ROOT='/var/mobile/Containers/Data/Application'
 BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -18,33 +19,9 @@ BUNDLE_ID="$1"
 case "$BUNDLE_ID" in
   ''|*[!A-Za-z0-9._-]*|.*|*..*|*.) echo 'Bundle ID 格式无效。' >&2; exit 2 ;;
 esac
-if [ ! -d "$APP_ROOT" ]; then
-  echo "未找到应用容器目录：$APP_ROOT" >&2
-  exit 3
-fi
-
-MATCH=''
-COUNT=0
-for META in "$APP_ROOT"/*/.com.apple.mobile_container_manager.metadata.plist; do
-  [ -f "$META" ] || continue
-  IDENTIFIER="$(plutil -extract MCMMetadataIdentifier raw -o - "$META" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then
-    MATCH="$(dirname "$META")"
-    COUNT=$((COUNT + 1))
-  fi
-done
-if [ "$COUNT" -eq 0 ]; then
-  echo "没有找到 Bundle ID 对应的数据容器：$BUNDLE_ID" >&2
-  exit 4
-fi
-if [ "$COUNT" -ne 1 ]; then
-  echo "发现 $COUNT 个匹配容器，无法安全确定目标；未备份。" >&2
-  exit 5
-fi
-if [ ! -r "$MATCH" ] || [ ! -x "$MATCH" ] || [ -L "$MATCH" ]; then
-  echo '目标容器不可读、不可访问或为符号链接。' >&2
-  exit 6
-fi
+[ -x "$BIN_DIR/mod-hw-container-path" ] || { echo '缺少系统容器解析工具；未备份。' >&2; exit 3; }
+MATCH="$("$BIN_DIR/mod-hw-container-path" "$BUNDLE_ID")" || exit $?
+[ -d "$MATCH" ] && [ ! -L "$MATCH" ] || { echo '系统解析到的目标容器不安全。' >&2; exit 6; }
 
 mkdir -p "$BACKUP_ROOT"
 [ -d "$BACKUP_ROOT" ] && [ ! -L "$BACKUP_ROOT" ] || {
