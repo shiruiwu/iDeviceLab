@@ -507,9 +507,12 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
     // mobile-owned shared directory that the helper can safely read.
     if (bundleID.length > 0 && [bundleID rangeOfCharacterFromSet:
         [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet]].location == NSNotFound) {
-      int fd = socket(AF_INET, SOCK_STREAM, 0);
-      if (fd >= 0) {
-        struct timeval timeout = {.tv_sec = 0, .tv_usec = 250000};
+      int reportAttempts = [gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class] ? 8 : 1;
+      for (int reportAttempt = 0; reportAttempt < reportAttempts; ++reportAttempt) {
+        BOOL reportAccepted = NO;
+        int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd >= 0) {
+        struct timeval timeout = {.tv_sec = 0, .tv_usec = 500000};
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
         struct sockaddr_in address = {0};
@@ -545,6 +548,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
+          size_t requestLength = remaining;
           while (remaining > 0) {
             ssize_t sent = send(fd, bytes, remaining, 0);
             if (sent < 0 && errno == EINTR) continue;
@@ -552,8 +556,15 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
             bytes += sent;
             remaining -= (size_t)sent;
           }
+          char response[2048] = {0};
+          ssize_t received = remaining == 0 ? recv(fd, response, sizeof(response) - 1, 0) : -1;
+          reportAccepted = requestLength > 0 && remaining == 0 && received > 0 &&
+              strstr(response, " 200 ") != NULL && strstr(response, "\"ok\":true") != NULL;
         }
         close(fd);
+        }
+        if (reportAccepted) break;
+        if (reportAttempt + 1 < reportAttempts) usleep(250000);
       }
     }
   }
