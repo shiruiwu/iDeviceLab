@@ -50,6 +50,14 @@ jobs:
           dpkg-deb --info "$PACKAGE"
           dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/mod_hw_for_ios.dylib'
 
+      - name: Upload coexistence test tweak
+        uses: actions/upload-artifact@v4
+        with:
+          name: mod-hw-alpha11-coexistence-deb
+          path: mod_hw_for_ios_V2_alpha11/packages/*.deb
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Build release diagnostics and Core DEBs
         run: |
           set -euo pipefail
