@@ -91,6 +91,10 @@ static BOOL gModHWLocaleHooksInstalled = NO;
 static BOOL gModHWNetworkHookInstalled = NO;
 static NSDictionary *gModHWFieldTests = nil;
 static NSDictionary *gModHWKeychainCleanupStatus = nil;
+typedef CFStringRef (*CopyPhoneNumberFunction)(void);
+static CopyPhoneNumberFunction gModHWPhoneNumberEntryPoint = NULL;
+static BOOL gModHWPhoneNumberHookInstalled = NO;
+static void InstallPhoneNumberHook(void);
 static BOOL IsValidKeychainCleanupRequestID(NSString *value);
 
 OBJC_EXPORT const char *object_getClassName(id obj);
@@ -1622,14 +1626,14 @@ static NSDictionary *RunHookFieldSelfTest(void) {
 
     NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;
     if (phone.length > 0) {
-      void *telephony = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
-      typedef CFStringRef (*CopyPhoneNumberFunction)(void);
-      CopyPhoneNumberFunction copyPhone = (CopyPhoneNumberFunction)dlsym(RTLD_DEFAULT, "_CTSettingCopyMyPhoneNumber");
-      if (!copyPhone && telephony) copyPhone = (CopyPhoneNumberFunction)dlsym(telephony, "_CTSettingCopyMyPhoneNumber");
-      if (!copyPhone) {
+      InstallPhoneNumberHook();
+      if (!gModHWPhoneNumberHookInstalled || !gModHWPhoneNumberEntryPoint) {
         results[@"CoreTelephony.PhoneNumber"] = @"unavailable";
       } else {
-        CFStringRef actual = copyPhone();
+        // Call the resolved CoreTelephony entry point after hook installation.
+        // This checks the same interface the target app calls, rather than
+        // treating a configured profile value as proof that the hook worked.
+        CFStringRef actual = gModHWPhoneNumberEntryPoint();
         results[@"CoreTelephony.PhoneNumber"] = HookSelfTestResult(actual &&
             CFGetTypeID(actual) == CFStringGetTypeID() && CFEqual(actual, (__bridge CFStringRef)phone));
         if (actual) CFRelease(actual);
@@ -1770,6 +1774,47 @@ HOOK_CORE_TELEPHONY(CFStringRef, _CTSettingCopyMyPhoneNumber) {
       ? cf_device[@"PhoneNumber"] : nil;
   if (phoneNumber.length > 0) return CFStringCreateCopy(kCFAllocatorDefault, (__bridge CFStringRef)phoneNumber);
   return __CTSettingCopyMyPhoneNumber ? __CTSettingCopyMyPhoneNumber() : NULL;
+}
+
+static void InstallPhoneNumberHook(void) {
+  static BOOL attempted = NO;
+  if (attempted) return;
+  attempted = YES;
+
+  const char *libraryPath = "/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony";
+  void *library = dlopen(libraryPath, RTLD_LAZY | RTLD_LOCAL);
+  MSImageRef image = CallMSGetImageByName(libraryPath);
+  const char *symbolNames[] = {
+    "__CTSettingCopyMyPhoneNumber",
+    "_CTSettingCopyMyPhoneNumber",
+    "CTSettingCopyMyPhoneNumber",
+    NULL
+  };
+  void *symbol = NULL;
+  for (NSUInteger i = 0; symbolNames[i] != NULL && symbol == NULL; i++) {
+    symbol = CallMSFindSymbol(image, symbolNames[i]);
+    if (symbol == NULL) symbol = CallMSFindSymbol(NULL, symbolNames[i]);
+    if (symbol == NULL && library != NULL) symbol = dlsym(library, symbolNames[i]);
+  }
+
+  if (symbol == NULL) {
+    NSLog(@"[mod_hw] CoreTelephony phone-number entry point is not exported in this OS build.");
+    return;
+  }
+
+  gModHWPhoneNumberEntryPoint = (CopyPhoneNumberFunction)MGSymbolCallable(symbol);
+  // The constructor-based HOOK_FUNCTION may already have installed this hook.
+  // If its dlsym lookup missed the symbol, retry with Substrate's image lookup.
+  if (__CTSettingCopyMyPhoneNumber == NULL) {
+    CallMSHookFunction(MGSymbolCallable(symbol), (void *)$_CTSettingCopyMyPhoneNumber,
+                       (void **)&__CTSettingCopyMyPhoneNumber);
+  }
+  gModHWPhoneNumberHookInstalled = (__CTSettingCopyMyPhoneNumber != NULL);
+  if (!gModHWPhoneNumberHookInstalled) {
+    NSLog(@"[mod_hw] CoreTelephony phone-number hook could not be installed.");
+  } else {
+    NSLog(@"[mod_hw] CoreTelephony phone-number hook installed; target API can be verified.");
+  }
 }
 
 HOOK_CORE_TELEPHONY(CFStringRef, _CTSIMSupportGetSIMStatus) {
