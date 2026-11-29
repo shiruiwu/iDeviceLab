@@ -18,7 +18,6 @@
 static NSString * const kTarget = @"com.kuaishou.nebula";
 static NSString * const kConfig = @"/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist";
 static BOOL gEnabled = NO;
-static uint32_t gLastImageCount = UINT32_MAX;
 
 static BOOL MatchPath(NSString *path) {
     if (!path.length) return NO;
@@ -37,18 +36,6 @@ static BOOL MatchPath(NSString *path) {
     return NO;
 }
 
-static BOOL MatchEnvironmentKey(NSString *key) {
-    if (!key.length) return NO;
-    NSArray<NSString *> *keys = @[
-        @"DYLD_INSERT_LIBRARIES", @"DYLD_LIBRARY_PATH",
-        @"DYLD_FRAMEWORK_PATH", @"_MSSafeMode",
-        @"SUBSTRATE", @"LIBHOOKER", @"FRIDA"
-    ];
-    for (NSString *candidate in keys) {
-        if ([key caseInsensitiveCompare:candidate] == NSOrderedSame) return YES;
-    }
-    return NO;
-}
 
 static BOOL MatchURLScheme(NSString *scheme) {
     if (!scheme.length) return NO;
@@ -57,20 +44,6 @@ static BOOL MatchURLScheme(NSString *scheme) {
         containsObject:scheme.lowercaseString];
 }
 
-static BOOL IsSuspiciousProcess(const char *rawName) {
-    if (!rawName) return NO;
-    NSString *name = [NSString stringWithUTF8String:rawName];
-    if (!name.length) return NO;
-    NSArray<NSString *> *markers = @[
-        @"sshd", @"frida", @"dopamine", @"sileo", @"filza", @"zebra",
-        @"ellekit", @"substrate", @"substitute", @"tweak", @"jailbreakd",
-        @"launchdhook", @"libhooker"
-    ];
-    for (NSString *marker in markers) {
-        if ([name rangeOfString:marker options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
-    }
-    return NO;
-}
 
 
 /*
@@ -82,9 +55,6 @@ static void Record(NSString *kind, NSString *value, NSString *action) {
     (void)kind; (void)value; (void)action;
 }
 
-static NSString *StringFromPath(const char *path) {
-    return path ? ([NSString stringWithUTF8String:path] ?: @"") : @"";
-}
 
 static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     BOOL hit = MatchPath(path);
