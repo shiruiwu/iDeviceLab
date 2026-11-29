@@ -69,7 +69,7 @@ final class ReportModel: ObservableObject {
     }
 
     func setMode(_ enabled: Bool) async {
-        hooksEnabled = enabled
+        let previousValue = hooksEnabled
         modeMessage = "正在保存设置…"
         do {
             var request = URLRequest(url: modeEndpoint)
@@ -81,9 +81,11 @@ final class ReportModel: ObservableObject {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw URLError(.badServerResponse)
             }
+            hooksEnabled = enabled
             modeMessage = "设置已保存。完全退出并重新启动目标 App 后生效。"
         } catch {
-            modeMessage = "设置保存失败，请确认诊断服务正在运行。"
+            hooksEnabled = previousValue
+            modeMessage = "后台服务未响应，设置未更改。"
             self.error = modeMessage
         }
     }
