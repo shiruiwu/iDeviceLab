@@ -1,4 +1,0 @@
-#!/bin/sh
-REPORT=/var/mobile/Library/Logs/JailbreakTestTweak/report.json
-[ -f "$REPORT" ] || { echo "尚无检测记录。请启动目标测试 App 并触发检测。"; exit 0; }
-plutil -p "$REPORT" 2>/dev/null || cat "$REPORT"

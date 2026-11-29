@@ -1,4 +1,0 @@
-#!/bin/sh
-set -e
-/bin/launchctl bootout system /var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist >/dev/null 2>&1 || true
-exit 0
