@@ -176,7 +176,7 @@ struct ContentView: View {
     @State private var showingShareSheet = false
     private let rows: [(String, [String], String)] = [
         ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "contentsOfDirectoryAtURL", "attributesOfItemAtPath", "attributesOfItemAtURL", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "readlinkat", "realpath", "faccessat", "fstatat", "statfs", "fstatfs", "getattrlist", "opendir", "readdir"], "folder"),
-        ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
+        ("动态库检测", ["dyld_image", "dyld_image_count", "dyld_image_header", "dyld_image_slide", "objc_copyImageNames", "class_getImageName", "objc_copyClassNamesForImage"], "cpu"),
         ("URL Scheme 检测", ["canOpenURL"], "link"),
         ("环境变量检测", ["getenv", "processInfo.environment"], "terminal"),
         ("进程枚举检测", ["sysctl"], "list.bullet.rectangle"),
