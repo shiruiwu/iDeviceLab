@@ -49,6 +49,15 @@ final class ReportModel: ObservableObject {
             $0.action == "detected" || $0.action.hasPrefix("simulated")
         }.count ?? 0
     }
+    var simulatedCount: Int {
+        report?.events?.filter { $0.action.hasPrefix("simulated") }.count ?? 0
+    }
+    var directlyDetectedCount: Int {
+        report?.events?.filter { $0.action == "detected" }.count ?? 0
+    }
+    var observationCount: Int {
+        report?.events?.filter { $0.action.hasPrefix("observed") }.count ?? 0
+    }
     var modeTitle: String {
         switch report?.mode {
         case "test-hooks-enabled": return "模拟隐藏模式"
@@ -202,10 +211,27 @@ struct ContentView: View {
                         Text("\(model.report?.events?.count ?? 0)").monospacedDigit()
                     }
                     HStack {
-                        Label("命中记录", systemImage: "checkmark.seal")
+                        Label("探测命中", systemImage: "checkmark.seal")
                         Spacer()
                         Text("\(model.hitCount)").monospacedDigit()
                     }
+                    HStack {
+                        Label("已模拟返回", systemImage: "eye.slash")
+                        Spacer()
+                        Text("\(model.simulatedCount)").monospacedDigit()
+                    }
+                    HStack {
+                        Label("未模拟检测", systemImage: "exclamationmark.triangle")
+                        Spacer()
+                        Text("\(model.directlyDetectedCount)").monospacedDigit()
+                    }
+                    HStack {
+                        Label("仅观察", systemImage: "waveform.path")
+                        Spacer()
+                        Text("\(model.observationCount)").monospacedDigit()
+                    }
+                    Text("探测命中表示目标调用过相关接口；“已模拟返回”表示 JBT 已对该次调用返回模拟结果，不表示目标实际检测成功。记录会保留以便诊断。")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("最近记录") {
                     let events = Array((model.report?.events ?? []).suffix(30).reversed())

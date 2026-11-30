@@ -9,6 +9,7 @@
 - 共存模式在管理器初始化完成后恢复 `/var/jb/`、`/Library/MobileSubstrate/` 与 `/private/preboot/` 隐藏，同时保留管理器配置、dylib 和 Substrate runtime；管理器源码无需修改
 - 检测到管理器时，JBT 延迟到其他 tweak 构造函数完成后再安装测试 hooks，避免抢先影响管理器初始化
 - 文件探测覆盖 NSFileManager 目录枚举与属性查询，以及 `open/openat/readlink/realpath` 常见入口；管理器路径继续透传
+- 诊断统计区分探测命中、已模拟返回、未模拟检测和仅观察，避免把“已模拟隐藏”的探测记录误看成目标已成功检测
 - 报告服务由 rootless LaunchDaemon 启动；启动诊断写入 `/var/mobile/Library/Logs/JailbreakTestTweak/install.log`
 - 模拟模式优先从本机报告服务读取，避免目标 App 沙盒无法读取偏好文件造成界面与 Hook 状态不一致
 
