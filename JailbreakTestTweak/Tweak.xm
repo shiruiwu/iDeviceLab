@@ -402,11 +402,14 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 }
 %hookf(struct dirent *, readdir, DIR *directory) {
     NSString *directoryPath = DirectoryPathForStream(directory);
-    struct dirent *entry = NULL;
-    while ((entry = %orig(directory)) != NULL) {
+    struct dirent *entry = %orig(directory);
+    while (entry) {
         NSString *name = StringFromPath(entry->d_name);
         NSString *fullPath = [directoryPath stringByAppendingPathComponent:name];
-        if (ShouldHidePath(fullPath, @"readdir")) continue;
+        if (ShouldHidePath(fullPath, @"readdir")) {
+            entry = %orig(directory);
+            continue;
+        }
         return entry;
     }
     return NULL;
