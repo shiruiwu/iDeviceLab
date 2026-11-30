@@ -6,6 +6,7 @@ on:
     branches:
       - mod-hw-alpha11
       - rebuild/device-management
+      - codex/build-device-hooks-20261130
     paths:
       - 'mod_hw_for_ios_V2_alpha11/**'
       - '.github/workflows/build-theos-tweak.yml'
