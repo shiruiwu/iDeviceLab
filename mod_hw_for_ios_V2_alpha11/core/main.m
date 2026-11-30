@@ -448,7 +448,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         } mutableCopy];
         if (keychainParts.count == 4)
             mutableKeychainStatus[@"remainingItemCount"] = @(strtoull(keychainParts[3].UTF8String, NULL, 10));
-        keychainStatus = [mutableKeychainStatus autorelease];
+        keychainStatus = mutableKeychainStatus;
     }
 
     struct passwd *mobile = getpwnam("mobile");
