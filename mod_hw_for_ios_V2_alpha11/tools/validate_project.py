@@ -28,17 +28,17 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build37.ipa" in ipa and "CURRENT_PROJECT_VERSION=37" in ipa and "Set :CFBundleVersion 37" in ipa and
+check("mod_hw_manager_trollstore_build38.ipa" in ipa and "CURRENT_PROJECT_VERSION=38" in ipa and "Set :CFBundleVersion 38" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build37 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build38 keeps the standard sandbox and App Group required by Core authentication")
 profile_manager = (ROOT / "manager/ProfileManagerView.swift").read_text()
 check(all(token not in manager for token in (
           "backupCenterPage", "restoreCenterPage", "showingBackupRestoreModule",
           "onOpenBackupRestore", "BackupRestoreModule(")) and
       'onOpenBackupRestore' not in profile_manager and
       'Label("备份与还原"' not in profile_manager and
-      "BackupRestoreModule.swift" not in project and "CURRENT_PROJECT_VERSION = 37;" in project,
-      "Production Manager Build37 excludes the app-data backup and restore module while retaining its source for later")
+      "BackupRestoreModule.swift" not in project and "CURRENT_PROJECT_VERSION = 38;" in project,
+      "Production Manager Build38 excludes the app-data backup and restore module while retaining its source for later")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -229,7 +229,7 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 37;" in project, "Manager project build number is 37")
+check("CURRENT_PROJECT_VERSION = 38;" in project, "Manager project build number is 38")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
