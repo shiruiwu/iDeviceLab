@@ -379,14 +379,22 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
             return @{ @"ok": @NO, @"error": @"Hook 布尔状态无效。" };
         values[key] = @([value boolValue]);
     }
+    NSString *fieldTestsPending = HookReportValue(components, @"fieldTestsPending");
+    if (![fieldTestsPending isEqualToString:@"0"] && ![fieldTestsPending isEqualToString:@"1"])
+        return @{ @"ok": @NO, @"error": @"Hook 自检进行状态无效。" };
+    values[@"fieldTestsPending"] = @([fieldTestsPending boolValue]);
     NSMutableDictionary *fieldTests = [NSMutableDictionary dictionary];
     NSString *fieldTestText = HookReportValue(components, @"fieldTests") ?: @"";
     NSSet *allowedFieldTests = [NSSet setWithArray:@[
         @"MG.SerialNumber", @"MG.InternationalMobileEquipmentIdentity", @"MG.MobileEquipmentIdentifier",
         @"MG.WifiAddress", @"MG.BluetoothAddress", @"MG.UniqueDeviceID", @"MG.UniqueDeviceIDData",
         @"MG.ProductId", @"MG.UniqueChipId", @"MG.ProductType", @"MG.HWModelStr",
+        @"MG.ProductVersion", @"MG.BuildVersion",
         @"MG.WifiAddressData", @"MG.BluetoothAddressData", @"sysctl.hw.machine", @"sysctl.hw.model",
+        @"sysctl.MIB.ProductType", @"sysctl.MIB.HWModelStr",
+        @"sysctl.MIB.KERN_OSVERSION", @"sysctl.kern.osproductversion", @"sysctl.kern.osversion",
         @"CoreTelephony.PhoneNumber", @"API.IDFA", @"API.IDFV", @"API.UIDevice.batteryLevel",
+        @"API.UIDevice.systemVersion", @"API.NSProcessInfo.operatingSystemVersion",
         @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE",
         @"API.CLLocationManager.location", @"API.CLLocation.coordinate",
         @"API.NSLocale.currentLocale", @"API.NSLocale.preferredLanguages",
@@ -396,7 +404,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     if (fieldTestText.length > 4096) return @{ @"ok": @NO, @"error": @"Hook 字段自检报告超出长度限制。" };
     if (fieldTestText.length > 0) {
         NSArray<NSString *> *tokens = [fieldTestText componentsSeparatedByString:@","];
-        if (tokens.count > 32) return @{ @"ok": @NO, @"error": @"Hook 字段自检项过多。" };
+        if (tokens.count > 64) return @{ @"ok": @NO, @"error": @"Hook 字段自检项过多。" };
         for (NSString *token in tokens) {
             NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
             if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
@@ -479,6 +487,7 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"mgCopyAnswerInstalled": values[@"mg"],
         @"mgCopyMultipleAnswersInstalled": values[@"multiple"],
         @"sysctlByNameInstalled": values[@"sysctlByName"],
+        @"fieldTestsPending": values[@"fieldTestsPending"],
         @"fieldTests": fieldTests,
         @"processID": @(pid),
         @"timestamp": [NSDate dateWithTimeIntervalSince1970:timestamp]

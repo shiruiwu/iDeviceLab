@@ -942,6 +942,8 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
                         [status[@"sysctlByNameInstalled"] boolValue];
     NSString *source = status[@"configSource"] ?: @"unknown";
     NSString *phase = status[@"phase"] ?: @"unknown";
+    BOOL fieldTestsPending = [status[@"fieldTestsPending"] respondsToSelector:@selector(boolValue)] &&
+                             [status[@"fieldTestsPending"] boolValue];
     NSNumber *pid = status[@"processID"];
     NSDate *timestamp = status[@"timestamp"];
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
@@ -971,8 +973,10 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
                                      ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）"))))));
         [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
     }
-    output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",
-              testLines.count ? [testLines componentsJoinedByString:@"\n"] : @"没有可自检的已配置字段；请重新启动目标 App 生成记录。"];
+    NSString *fieldTestSummary = testLines.count ? [testLines componentsJoinedByString:@"\n"] :
+        (fieldTestsPending ? @"自检正在后台运行；稍后再次点击“检查 Hook”，无需重启目标 App。" :
+                             @"本次自检已完成，但没有配置可直接核对的字段。请检查当前环境是否已应用可测试参数；这不代表 Hook 已通过。");
+    output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@", fieldTestSummary];
     output = [output stringByAppendingString:@"\n机型/系统版本按接口分别实测：MobileGestalt、Foundation、sysctlbyname 与 sysctl MIB；未配置项不会标为通过。"];
     return @{@"ok": @YES, @"action": @"hook-status", @"output": output};
 }

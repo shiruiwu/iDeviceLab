@@ -93,6 +93,7 @@ static BOOL gModHWLocationConfigured = NO;
 static BOOL gModHWLocaleHooksInstalled = NO;
 static BOOL gModHWNetworkHookInstalled = NO;
 static NSDictionary *gModHWFieldTests = nil;
+static BOOL gModHWFieldTestsPending = NO;
 static NSDictionary *gModHWKeychainCleanupStatus = nil;
 typedef CFStringRef (*CopyPhoneNumberFunction)(void);
 static CopyPhoneNumberFunction gModHWPhoneNumberEntryPoint = NULL;
@@ -500,6 +501,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       @"mgCopyMultipleAnswersInstalled": @(gModHWMGCopyMultipleAnswersInstalled),
       @"sysctlByNameInstalled": @(gModHWSysctlByNameInstalled),
       @"fieldTests": gModHWFieldTests ?: @{},
+      @"fieldTestsPending": @(gModHWFieldTestsPending),
       @"processID": @(getpid()),
       @"timestamp": [NSDate date]
     } mutableCopy] autorelease];
@@ -549,11 +551,12 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
                   (unsigned long)([matchedCount respondsToSelector:@selector(unsignedIntegerValue)] ? [matchedCount unsignedIntegerValue] : 0)];
           }
           NSString *target = [NSString stringWithFormat:
-              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@&keychain=%@",
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTestsPending=%d&fieldTests=%@&keychain=%@",
               bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
               gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
               gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
-              getpid(), [NSDate date].timeIntervalSince1970, encodedTests, keychainReport];
+              getpid(), [NSDate date].timeIntervalSince1970, gModHWFieldTestsPending,
+              encodedTests, keychainReport];
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
@@ -1909,10 +1912,15 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
   // The field probes include CoreLocation, IDFA and reachability calls; doing
   // them inside dyld's constructor stalls the target app's launch thread.
   gModHWFieldTests = @{};
+  gModHWFieldTestsPending = YES;
   WriteModHWRuntimeStatus(@"hooks-initialized");
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
     @autoreleasepool {
-      gModHWFieldTests = RunHookFieldSelfTest();
+      NSDictionary *fieldTests = RunHookFieldSelfTest();
+      @synchronized([NSObject class]) {
+        gModHWFieldTests = [fieldTests copy];
+        gModHWFieldTestsPending = NO;
+      }
       WriteModHWRuntimeStatus(@"hooks-initialized");
     }
   });
