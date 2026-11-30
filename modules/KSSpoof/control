@@ -1,7 +1,7 @@
 Package: com.ks.spoof
 Name: KSSpoof
-Version: 1.0.4
+Version: 1.0.5
 Architecture: iphoneos-arm64
 Description: Kuaishou device fingerprint spoof, fix all cross-check mismatch
 Maintainer: Self
-Depends: mobilesubstrate,substitute
+Depends: mobilesubstrate
