@@ -222,6 +222,11 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
       "com.modhw.ios.hook-status" in helper_text and "HookRuntimeStatus" in helper_text,
       "Hook retrieves its validated per-app profile through an authenticated helper and reports runtime state")
+check("kill(processID, 0)" in helper_text and
+      "ApplicationBundleIdentifierForPID(processID)" in helper_text and
+      "历史 Hook 启动记录" in helper_text,
+      "Hook status rejects cached self-test passes when the recorded target process has exited")
+
 for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup-config.sh", "cleanup-app-container.sh", "queue-keychain-cleanup.sh",
                     "diagnose-config.sh", "diagnose-keychain-access.sh", "maintenance-dispatch.sh",
                     "restore-app-container.sh", "restore-config.sh", "selftest-device.sh", "verify-app-container-backup.sh"):
