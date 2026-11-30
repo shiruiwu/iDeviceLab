@@ -3,9 +3,11 @@
 #import <sys/mount.h>
 #import <mach/mach_host.h>
 #import <sys/utsname.h>
+#import <errno.h>
 #import <Foundation/Foundation.h>
 #import <pthread.h>
 #import <objc/runtime.h>
+#import <substrate.h>
 
 #define FP_CONFIG_PATH  @"/var/jb/Library/KSSnapshot/fp.json"
 
@@ -19,6 +21,10 @@ static BOOL g_loadedConfigFile = NO;
 static BOOL g_hooksInitialized = NO;
 static NSString *g_configStatus = @"not-loaded";
 static NSString *g_configError = @"";
+static int (*g_orig_statfs)(const char *, struct statfs *);
+static kern_return_t (*g_orig_host_info)(host_t, host_flavor_t, host_info_t, mach_msg_type_number_t *);
+static int (*g_orig_sysctlbyname)(const char *, void *, size_t *, void *, size_t);
+static int (*g_orig_uname)(struct utsname *);
 
 static NSString *DiagnosticPath(void)
 {
@@ -73,16 +79,9 @@ static void RecordAPI(NSString *name, BOOL overridden)
     }
 }
 
-static void LoadFingerprintConfig(void)
+static NSDictionary *BuiltinFingerprintConfig(void)
 {
-    NSError *err = nil;
-    NSDictionary *cfg = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:FP_CONFIG_PATH] options:0 error:&err];
-    if (![cfg isKindOfClass:[NSDictionary class]] || err) {
-        g_loadedConfigFile = NO;
-        g_configStatus = @"fallback";
-        g_configError = err.localizedDescription ?: @"fp.json missing or invalid";
-        // iPhone12 真实对齐参数
-        cfg = @{
+    return @{
             @"machine":@"iPhone13,2",
             @"model":@"iPhone 12",
             @"memSize":@4294967296ULL,
@@ -100,9 +99,28 @@ static void LoadFingerprintConfig(void)
             @"diskFree":@60000000000ULL,
             @"systemVerStr":@"16.2",
             @"unameVer":@"Darwin Kernel Version 21.6.0: Wed Jul 27 20:12:55 PDT 2022; root:xnu-8020.140.49~1/RELEASE_ARM64_T8101"
-        };
+    };
+}
+
+static void LoadFingerprintConfig(void)
+{
+    NSDictionary *cfg = nil;
+    @try {
+        NSData *data = [NSData dataWithContentsOfFile:FP_CONFIG_PATH];
+        if (data.length > 0) {
+            id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([parsed isKindOfClass:[NSDictionary class]]) cfg = (NSDictionary *)parsed;
+        }
+    } @catch (__unused NSException *exception) {
+        cfg = nil;
     }
-    else {
+
+    if (!cfg) {
+        g_loadedConfigFile = NO;
+        g_configStatus = @"fallback";
+        g_configError = @"";
+        cfg = BuiltinFingerprintConfig();
+    } else {
         g_loadedConfigFile = YES;
         g_configStatus = @"loaded";
         g_configError = @"";
@@ -175,11 +193,11 @@ static void LoadFingerprintConfig(void)
 }
 %end
 
-#pragma mark - statfs
-%hookf(int, statfs, const char *path, struct statfs *buf)
+static int KSSpoof_statfs(const char *path, struct statfs *buf)
 {
-    int ret = %orig;
-    if (ret == 0 && buf) {
+    if (!g_orig_statfs) { errno = ENOSYS; return -1; }
+    int ret = g_orig_statfs(path, buf);
+    if (ret == 0 && buf && buf->f_bsize > 0) {
         RecordAPI(@"statfs", YES);
         unsigned long long total = [g_fingerprintCfg[@"diskTotal"] unsignedLongLongValue];
         unsigned long long free = [g_fingerprintCfg[@"diskFree"] unsignedLongLongValue];
@@ -191,11 +209,11 @@ static void LoadFingerprintConfig(void)
     return ret;
 }
 
-#pragma mark - host_info
-%hookf(kern_return_t, host_info, host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t *infoCnt)
+static kern_return_t KSSpoof_host_info(host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t *infoCnt)
 {
-    kern_return_t ret = %orig;
-    if (flavor == HOST_BASIC_INFO && ret == KERN_SUCCESS) {
+    if (!g_orig_host_info) return KERN_FAILURE;
+    kern_return_t ret = g_orig_host_info(host, flavor, info, infoCnt);
+    if (flavor == HOST_BASIC_INFO && ret == KERN_SUCCESS && info) {
         RecordAPI(@"host_info.HOST_BASIC_INFO", YES);
         struct host_basic_info *hinfo = (struct host_basic_info *)info;
         hinfo->max_mem = [g_fingerprintCfg[@"memSize"] unsignedLongLongValue];
@@ -204,17 +222,20 @@ static void LoadFingerprintConfig(void)
     return ret;
 }
 
-#pragma mark - sysctlbyname 【修复：长度查询分支、空判断、缓冲区边界】
-%hookf(int, sysctlbyname, const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen)
+static int KSSpoof_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen)
 {
-    if (!name) return EINVAL;
+    if (!name) { errno = EINVAL; return -1; }
+    if (!g_orig_sysctlbyname) { errno = ENOSYS; return -1; }
     NSString *apiName = [NSString stringWithFormat:@"sysctlbyname.%s", name];
     // 长度查询分支：只需要返回真实需要的长度，不走伪造逻辑
     if (oldp == NULL && oldlenp != NULL) {
         RecordAPI(apiName, NO);
-        return %orig;
+        return g_orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
     }
-    if (!oldp || !oldlenp || *oldlenp == 0) { RecordAPI(apiName, NO); return 0; }
+    if (!oldp || !oldlenp || *oldlenp == 0) {
+        RecordAPI(apiName, NO);
+        return g_orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
+    }
 
     if (strcmp(name, "hw.machine") == 0) {
         RecordAPI(apiName, YES);
@@ -311,13 +332,13 @@ static void LoadFingerprintConfig(void)
         return 0;
     }
     RecordAPI(apiName, NO);
-    return %orig;
+    return g_orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
 }
 
-#pragma mark - uname 【修复：version字段单独读取unameVer，不再复用kern.osversion】
-%hookf(int, uname, struct utsname *un)
+static int KSSpoof_uname(struct utsname *un)
 {
-    int ret = %orig;
+    if (!g_orig_uname) { errno = ENOSYS; return -1; }
+    int ret = g_orig_uname(un);
     BOOL overridden = ret == 0 && un != NULL;
     RecordAPI(@"uname", overridden);
     if (overridden) {
@@ -338,6 +359,10 @@ static void LoadFingerprintConfig(void)
     LoadFingerprintConfig();
     g_fakeIDFV = [NSUUID UUID];
     %init;
+    MSHookFunction((void *)statfs, (void *)KSSpoof_statfs, (void **)&g_orig_statfs);
+    MSHookFunction((void *)host_info, (void *)KSSpoof_host_info, (void **)&g_orig_host_info);
+    MSHookFunction((void *)sysctlbyname, (void *)KSSpoof_sysctlbyname, (void **)&g_orig_sysctlbyname);
+    MSHookFunction((void *)uname, (void *)KSSpoof_uname, (void **)&g_orig_uname);
     g_hooksInitialized = YES;
     WriteDiagnosticSnapshot();
 }

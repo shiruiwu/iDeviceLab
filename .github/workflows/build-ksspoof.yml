@@ -27,11 +27,11 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
-          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
           mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
-          ln -s "$SDK_PATH" "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
-          test -d "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$GITHUB_WORKSPACE/theos-sdks"
+          git -C "$GITHUB_WORKSPACE/theos-sdks" sparse-checkout set iPhoneOS15.6.sdk
+          ln -s "$GITHUB_WORKSPACE/theos-sdks/iPhoneOS15.6.sdk" "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS15.0.sdk"
+          test -d "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS15.0.sdk"
 
       - name: Build and verify KSSpoof DEB
         env:
@@ -39,6 +39,12 @@ jobs:
         run: |
           set -euo pipefail
           plutil -lint modules/KSSpoof/filter.plist modules/KSSpoof/KSSpoof.plist
+          grep -Fx 'TARGET = iphone:clang:15.0:15.0' modules/KSSpoof/Makefile
+          grep -Fx 'THEOS_PACKAGE_SCHEME = rootless' modules/KSSpoof/Makefile
+          if grep -F '%hookf' modules/KSSpoof/Tweak.xm; then
+            echo '%hookf is not allowed; use MSHookFunction for C hooks' >&2
+            exit 1
+          fi
           # fp.json is supplied separately on the test device; never stage it into the package.
           rm -rf modules/KSSpoof/layout/Library/KSSnapshot
           make -C modules/KSSpoof clean package FINALPACKAGE=1
@@ -47,6 +53,11 @@ jobs:
           dpkg-deb --info "$PACKAGE"
           dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.dylib'
           dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.plist'
+          test "$(dpkg-deb -f "$PACKAGE" Depends)" = 'substitute'
+          if dpkg-deb -f "$PACKAGE" Depends | grep -F 'libhooker'; then
+            echo 'libhooker must not be a package dependency' >&2
+            exit 1
+          fi
           if dpkg-deb --contents "$PACKAGE" | grep -F 'KSSnapshot/fp.json'; then
             echo 'fp.json must not be included in the DEB' >&2
             exit 1
