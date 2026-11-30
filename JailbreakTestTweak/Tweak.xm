@@ -38,14 +38,18 @@ static BOOL MatchPath(NSString *path) {
         [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.profiles/" options:NSCaseInsensitiveSearch].location != NSNotFound) {
         return NO;
     }
+    // The profile manager resolves Substrate symbols during its constructor.
+    // Keep its runtime visible to MSGetImageByName/dlsym when both tweaks load.
+    if (gManagerLoaded &&
+        ([path rangeOfString:@"CydiaSubstrate.framework" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+         [path rangeOfString:@"/usr/lib/libsubstrate" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+        return NO;
+    }
     NSArray<NSString *> *markers = @[
         @"/Applications/Cydia.app", @"/Applications/Sileo.app",
         @"/Applications/Zebra.app", @"/Applications/Filza.app",
         @"/JailbreakTestTweak.dylib", @"/MobileSubstrate.dylib",
         @"/Library/MobileSubstrate/", @"/var/jb/", @"/private/preboot/",
-        @"CydiaSubstrate.framework", @"/libsubstrate.dylib",
-        @"/libhooker.dylib", @"/libsubstitute.dylib",
-        @"/Library/Frameworks/ElleKit.framework/", @"/libellekit.dylib",
         @"/usr/lib/libsubstrate",
         @"/usr/lib/libhooker", @"/usr/lib/substitute",
         @"/usr/lib/TweakInject",
@@ -56,15 +60,6 @@ static BOOL MatchPath(NSString *path) {
         if ([path rangeOfString:marker options:NSCaseInsensitiveSearch].location != NSNotFound) return YES;
     }
     return NO;
-}
-
-static BOOL MatchDyldImagePath(NSString *path) {
-    if (!path.length) return NO;
-    if (MatchPath(path)) return YES;
-    // Keep manager files available to its preference loader, but omit its
-    // injected image from public loader inventories inside the target app.
-    return [path rangeOfString:@"mod_hw_for_ios.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound ||
-           [path rangeOfString:@"idevelab_profile_hook.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound;
 }
 
 static BOOL MatchEnvironmentKey(NSString *key) {
@@ -443,7 +438,7 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %hookf(const char *, _dyld_get_image_name, uint32_t index) {
     const char *raw = %orig;
     NSString *path = StringFromPath(raw);
-    BOOL hit = MatchDyldImagePath(path);
+    BOOL hit = MatchPath(path);
     if (hit) Record(@"dyld_image", path, gEnabled ? @"simulated-hidden" : @"detected");
     if (gEnabled && hit) return "";
     return raw;
@@ -490,22 +485,26 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
-        // Detect the manager before installing JBT hooks; its constructor has
-        // already loaded the Substrate runtime when the manager image is present.
+        // Detect before installing our dyld hooks so the manager can keep its
+        // substrate runtime visible throughout its own initialization.
         gManagerLoaded = IsProfileManagerLoaded();
-        // The profile manager has already run its constructor when its image is
-        // present. Install JBT hooks now, after it, so target startup checks do
-        // not run in the gap before the main queue starts processing blocks.
-        int serverMode = ReadEnabledFromReportDaemon();
-        if (serverMode >= 0) {
-            gEnabled = serverMode == 1;
-        } else {
-            NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
-            gEnabled = [config[@"enabled"] boolValue];
-        }
-        %init(JBTObjC);
-        %init;
-        Record(@"module", @"JailbreakTestTweak", gManagerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
-        if (gManagerLoaded) NSLog(@"[JBT] Profile manager detected; JBT hooks initialized after manager constructors.");
+        // Let all injected tweak constructors finish before JBT starts altering
+        // process-wide API results. This gives the profile manager the first
+        // chance to load its profile and register its parameter hooks.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                int serverMode = ReadEnabledFromReportDaemon();
+                if (serverMode >= 0) {
+                    gEnabled = serverMode == 1;
+                } else {
+                    NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
+                    gEnabled = [config[@"enabled"] boolValue];
+                }
+                %init(JBTObjC);
+                %init;
+                Record(@"module", @"JailbreakTestTweak", gManagerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
+                if (gManagerLoaded) NSLog(@"[JBT] Profile manager detected; JBT hooks initialized after manager constructors.");
+            }
+        });
     }
 }

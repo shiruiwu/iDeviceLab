@@ -50,14 +50,10 @@ fi
 echo "Using launchctl: $LAUNCHCTL"
 
 "$LAUNCHCTL" bootout system "$PLIST" >/dev/null 2>&1 || true
+"$LAUNCHCTL" enable "$LABEL" || { echo "ERROR: launchctl enable failed"; exit 0; }
+"$LAUNCHCTL" bootstrap system "$PLIST" || { echo "ERROR: launchctl bootstrap failed"; exit 0; }
 attempt=0
 while [ "$attempt" -lt 5 ]; do
-  if ! "$LAUNCHCTL" enable "$LABEL"; then
-    echo "WARN: launchctl enable failed on attempt $((attempt + 1))"
-  fi
-  if ! "$LAUNCHCTL" bootstrap system "$PLIST"; then
-    echo "WARN: launchctl bootstrap failed on attempt $((attempt + 1))"
-  fi
   "$LAUNCHCTL" kickstart -k "$LABEL" >/dev/null 2>&1 || true
   SERVICE_STATE=$("$LAUNCHCTL" print "$LABEL" 2>&1) || SERVICE_STATE=""
   if printf '%s\n' "$SERVICE_STATE" | grep -Eq 'pid = [1-9][0-9]*'; then
@@ -65,7 +61,7 @@ while [ "$attempt" -lt 5 ]; do
     break
   fi
   attempt=$((attempt + 1))
-  sleep 2
+  sleep 1
 done
 if [ "$attempt" -ge 5 ]; then
   echo "ERROR: report daemon did not report a running PID"

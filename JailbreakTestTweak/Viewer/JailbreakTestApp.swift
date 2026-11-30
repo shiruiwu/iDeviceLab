@@ -88,7 +88,7 @@ final class ReportModel: ObservableObject {
             hooksEnabled = try JSONDecoder().decode(JBTModeResponse.self, from: modeData).enabled
             error = nil
         } catch {
-            self.error = "无法连接本机诊断服务（\(error.localizedDescription)）。请查看 install.log 和 reportd-error.log。"
+            self.error = "无法连接本机诊断服务（\(error.localizedDescription)）。请查看 /var/mobile/Library/Logs/JailbreakTestTweak/install.log。"
         }
     }
 

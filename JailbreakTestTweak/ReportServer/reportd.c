@@ -225,10 +225,7 @@ static void handle_client(int client) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     int server = socket(AF_INET, SOCK_STREAM, 0);
-    if (server < 0) {
-        fprintf(stderr, "jbt-reportd: socket failed: %s\n", strerror(errno));
-        return 1;
-    }
+    if (server < 0) return 1;
     int reuse = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
     struct sockaddr_in address;
@@ -237,16 +234,13 @@ int main(void) {
     address.sin_port = htons(PORT);
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(server, (struct sockaddr *)&address, sizeof(address)) != 0) {
-        fprintf(stderr, "jbt-reportd: bind 127.0.0.1:%d failed: %s\n", PORT, strerror(errno));
         close(server);
         return 2;
     }
     if (listen(server, 16) != 0) {
-        fprintf(stderr, "jbt-reportd: listen failed: %s\n", strerror(errno));
         close(server);
         return 3;
     }
-    fprintf(stderr, "jbt-reportd: listening on 127.0.0.1:%d\n", PORT);
     for (;;) {
         int client = accept(server, NULL, NULL);
         if (client < 0) {
