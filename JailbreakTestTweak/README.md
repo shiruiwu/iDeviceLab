@@ -8,7 +8,8 @@
 - 本地报告服务只绑定回环地址，不监听局域网网卡
 - 共存模式在管理器初始化完成后恢复 `/var/jb/`、`/Library/MobileSubstrate/` 与 `/private/preboot/` 隐藏，同时保留管理器配置、dylib 和 Substrate runtime；管理器源码无需修改
 - 检测到管理器时，JBT 延迟到其他 tweak 构造函数完成后再安装测试 hooks，避免抢先影响管理器初始化
-- 文件探测覆盖 NSFileManager 目录枚举与属性查询，以及 `open/openat/readlink/realpath` 常见入口；管理器路径继续透传
+- 文件探测覆盖 NSFileManager 路径与 URL 查询、目录枚举，以及 `open/openat/faccessat/fstatat/statfs/getattrlist/readlink/readlinkat/opendir/readdir` 常见入口；相对路径会先解析，管理器路径继续透传
+- 文件检测分类可点开查看记录的具体路径与结果，诊断服务最多保留最近 10000 条事件
 - 诊断统计区分探测命中、已模拟返回、未模拟检测和仅观察，避免把“已模拟隐藏”的探测记录误看成目标已成功检测
 - 诊断统计区始终显示“导出诊断报告”按钮；报告生成失败时会在页面显示具体错误
 - 报告服务由 rootless LaunchDaemon 启动；启动诊断写入 `/var/mobile/Library/Logs/JailbreakTestTweak/install.log`

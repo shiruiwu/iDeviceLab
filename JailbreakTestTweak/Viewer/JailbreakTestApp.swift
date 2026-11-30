@@ -154,6 +154,9 @@ final class ReportModel: ObservableObject {
         if kinds == ["module"] && matches == 0 && !events.isEmpty { return 1 }
         return matches
     }
+    func events(for kinds: [String]) -> [JBTEvent] {
+        (report?.events ?? []).filter { kinds.contains($0.kind) }.sorted { $0.time > $1.time }
+    }
     func actionText(_ action: String) -> String {
         if action.hasPrefix("simulated") { return "已模拟隐藏" }
         switch action {
@@ -172,10 +175,10 @@ struct ContentView: View {
     @State private var exportURL: URL?
     @State private var showingShareSheet = false
     private let rows: [(String, [String], String)] = [
-        ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "attributesOfItemAtPath", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "realpath"], "folder"),
+        ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "contentsOfDirectoryAtURL", "attributesOfItemAtPath", "attributesOfItemAtURL", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "readlinkat", "realpath", "faccessat", "fstatat", "statfs", "fstatfs", "getattrlist", "opendir", "readdir"], "folder"),
         ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
         ("URL Scheme 检测", ["canOpenURL"], "link"),
-        ("环境变量检测", ["getenv"], "terminal"),
+        ("环境变量检测", ["getenv", "processInfo.environment"], "terminal"),
         ("进程枚举检测", ["sysctl"], "list.bullet.rectangle"),
         ("Hook 加载状态", ["module"], "puzzlepiece.extension")
     ]
@@ -211,10 +214,14 @@ struct ContentView: View {
                 }
                 Section("检测项目") {
                     ForEach(rows, id: \.0) { row in
-                        HStack {
-                            Label(row.0, systemImage: row.2)
-                            Spacer()
-                            Text("\(model.count(row.1)) 条").monospacedDigit().foregroundStyle(.secondary)
+                        NavigationLink {
+                            EventDetailView(title: row.0, events: model.events(for: row.1), actionText: model.actionText)
+                        } label: {
+                            HStack {
+                                Label(row.0, systemImage: row.2)
+                                Spacer()
+                                Text("\(model.count(row.1)) 条").monospacedDigit().foregroundStyle(.secondary)
+                            }
                         }
                     }
                 }
@@ -255,7 +262,7 @@ struct ContentView: View {
                         Spacer()
                         Text("\(model.observationCount)").monospacedDigit()
                     }
-                    Text("探测命中表示目标调用过相关接口；“已模拟返回”表示 JBT 已对该次调用返回模拟结果，不表示目标实际检测成功。记录会保留以便诊断。")
+                    Text("探测命中表示目标调用过相关接口；“已模拟返回”表示 JBT 已对该次调用返回模拟结果，不表示目标实际检测成功。诊断服务保留最近最多 10000 条记录。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("最近记录") {
@@ -304,6 +311,38 @@ struct ContentView: View {
                 }
             }
         }
+    }
+}
+
+private struct EventDetailView: View {
+    let title: String
+    let events: [JBTEvent]
+    let actionText: (String) -> String
+
+    var body: some View {
+        List {
+            if events.isEmpty {
+                Text("暂无该类记录。启动目标 App 并触发对应检测后，这里会显示完整路径或参数。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else {
+                ForEach(events) { event in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(event.kind).font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text(event.date, style: .time).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(event.value.isEmpty ? "—" : event.value)
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(actionText(event.action)).font(.caption2).foregroundStyle(.secondary)
+                    }.padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

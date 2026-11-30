@@ -16,8 +16,7 @@
 #define CONFIG "/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist"
 #define REQUEST_CAP 4096
 #define EVENT_CAP 2048
-#define EVENT_LIMIT 300
-#define REPORT_CAP 700000
+#define EVENT_LIMIT 10000
 
 static char gEventRing[EVENT_LIMIT][EVENT_CAP];
 
@@ -130,7 +129,7 @@ static int append_event(char *request) {
     int oversized = fstat(file, &info) == 0 && info.st_size > (off_t)(EVENT_CAP * (EVENT_LIMIT + 50));
     close(file);
     if (oversized) {
-        /* The next report read compacts to the most recent 300 entries. */
+        /* The next report read compacts to the most recent EVENT_LIMIT entries. */
     }
     return result;
 }
@@ -174,21 +173,22 @@ static void compact_events(size_t total) {
 static void send_report(int client) {
     size_t total = load_events();
     size_t start = total > EVENT_LIMIT ? total - EVENT_LIMIT : 0;
-    char *body = (char *)calloc(1, REPORT_CAP);
+    size_t reportCapacity = 1024 + (total - start) * EVENT_CAP;
+    char *body = (char *)calloc(1, reportCapacity);
     if (!body) {
         reply(client, 500, "Error", "{\"error\":\"out_of_memory\"}");
         return;
     }
     const char *mode = config_enabled() ? "test-hooks-enabled" : "observe-only";
-    size_t used = (size_t)snprintf(body, REPORT_CAP,
+    size_t used = (size_t)snprintf(body, reportCapacity,
         "{\"bundleID\":\"com.kuaishou.nebula\",\"mode\":\"%s\",\"events\":[", mode);
-    for (size_t i = start; i < total && used < REPORT_CAP - 8; i++) {
-        int written = snprintf(body + used, REPORT_CAP - used, "%s%s",
+    for (size_t i = start; i < total && used < reportCapacity - 8; i++) {
+        int written = snprintf(body + used, reportCapacity - used, "%s%s",
             i == start ? "" : ",", gEventRing[i % EVENT_LIMIT]);
-        if (written < 0 || (size_t)written >= REPORT_CAP - used) break;
+        if (written < 0 || (size_t)written >= reportCapacity - used) break;
         used += (size_t)written;
     }
-    snprintf(body + used, REPORT_CAP - used, "]}");
+    snprintf(body + used, reportCapacity - used, "]}");
     reply(client, 200, "OK", body);
     free(body);
     compact_events(total);

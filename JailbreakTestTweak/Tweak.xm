@@ -8,6 +8,10 @@
 #import <stdint.h>
 #import <fcntl.h>
 #import <sys/stat.h>
+#import <sys/mount.h>
+#import <sys/attr.h>
+#import <dirent.h>
+#import <limits.h>
 #import <sys/socket.h>
 #import <sys/time.h>
 #import <netinet/in.h>
@@ -221,6 +225,28 @@ static NSString *StringFromPath(const char *path) {
     return path ? ([NSString stringWithUTF8String:path] ?: @"") : @"";
 }
 
+static NSString *ResolvePathAt(int directoryFD, const char *path) {
+    NSString *value = StringFromPath(path);
+    if (!value.length || value.isAbsolutePath) return [value stringByStandardizingPath];
+
+    char base[PATH_MAX] = {0};
+    if (directoryFD == AT_FDCWD) {
+        if (!getcwd(base, sizeof(base))) return value;
+    } else if (fcntl(directoryFD, F_GETPATH, base) != 0) {
+        return value;
+    }
+    return [[NSString stringWithUTF8String:base] stringByAppendingPathComponent:value].stringByStandardizingPath;
+}
+
+static NSString *DirectoryPathForStream(DIR *directory) {
+    if (!directory) return @"";
+    int directoryFD = dirfd(directory);
+    if (directoryFD < 0) return @"";
+    char path[PATH_MAX] = {0};
+    if (fcntl(directoryFD, F_GETPATH, path) != 0) return @"";
+    return StringFromPath(path);
+}
+
 static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     BOOL hit = MatchPath(path);
     if (hit) Record(kind, path, gEnabled ? @"simulated-not-found" : @"detected");
@@ -251,12 +277,43 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     }
     return visible;
 }
+- (NSArray<NSURL *> *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray<NSURLResourceKey> *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
+    NSArray<NSURL *> *contents = %orig;
+    if (![contents isKindOfClass:NSArray.class]) return contents;
+    NSMutableArray<NSURL *> *visible = [NSMutableArray arrayWithCapacity:contents.count];
+    for (NSURL *entry in contents) {
+        if (ShouldHidePath(entry.path, @"contentsOfDirectoryAtURL")) continue;
+        [visible addObject:entry];
+    }
+    return visible;
+}
 - (NSDictionary<NSFileAttributeKey, id> *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
     if (ShouldHidePath(path, @"attributesOfItemAtPath")) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
         return nil;
     }
     return %orig;
+}
+- (NSDictionary<NSFileAttributeKey, id> *)attributesOfItemAtURL:(NSURL *)url error:(NSError **)error {
+    if (ShouldHidePath(url.path, @"attributesOfItemAtURL")) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+        return nil;
+    }
+    return %orig;
+}
+%end
+
+%hook NSProcessInfo
+- (NSDictionary<NSString *, NSString *> *)environment {
+    NSDictionary<NSString *, NSString *> *environment = %orig;
+    if (!gEnabled || ![environment isKindOfClass:NSDictionary.class]) return environment;
+    NSMutableDictionary<NSString *, NSString *> *visible = [NSMutableDictionary dictionaryWithCapacity:environment.count];
+    [environment enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
+        BOOL hit = MatchEnvironmentKey(key);
+        if (hit) Record(@"processInfo.environment", key, @"simulated-unset");
+        else visible[key] = value;
+    }];
+    return visible;
 }
 %end
 
@@ -273,43 +330,90 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %end
 
 %hookf(int, access, const char *path, int mode) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"access")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, stat, const char *path, struct stat *buffer) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"stat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, lstat, const char *path, struct stat *buffer) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"lstat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(FILE *, fopen, const char *path, const char *mode) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"fopen")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(int, open, const char *path, int flags, mode_t mode) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"open")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, openat, int directoryFD, const char *path, int flags, mode_t mode) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(directoryFD, path);
     if (ShouldHidePath(value, @"openat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(ssize_t, readlink, const char *path, char *buffer, size_t bufferSize) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"readlink")) { errno = ENOENT; return -1; }
     return %orig;
 }
+%hookf(ssize_t, readlinkat, int directoryFD, const char *path, char *buffer, size_t bufferSize) {
+    NSString *value = ResolvePathAt(directoryFD, path);
+    if (ShouldHidePath(value, @"readlinkat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
 %hookf(char *, realpath, const char *path, char *resolvedPath) {
-    NSString *value = StringFromPath(path);
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
     if (ShouldHidePath(value, @"realpath")) { errno = ENOENT; return NULL; }
+    return %orig;
+}
+%hookf(int, faccessat, int directoryFD, const char *path, int mode, int flags) {
+    NSString *value = ResolvePathAt(directoryFD, path);
+    if (ShouldHidePath(value, @"faccessat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, fstatat, int directoryFD, const char *path, struct stat *buffer, int flags) {
+    NSString *value = ResolvePathAt(directoryFD, path);
+    if (ShouldHidePath(value, @"fstatat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, statfs, const char *path, struct statfs *buffer) {
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
+    if (ShouldHidePath(value, @"statfs")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, fstatfs, int fileDescriptor, struct statfs *buffer) {
+    char path[PATH_MAX] = {0};
+    NSString *value = fcntl(fileDescriptor, F_GETPATH, path) == 0 ? StringFromPath(path) : @"";
+    if (ShouldHidePath(value, @"fstatfs")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, getattrlist, const char *path, struct attrlist *attributes, void *attributeBuffer, size_t bufferSize, unsigned long options) {
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
+    if (ShouldHidePath(value, @"getattrlist")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(struct dirent *, readdir, DIR *directory) {
+    NSString *directoryPath = DirectoryPathForStream(directory);
+    struct dirent *entry = NULL;
+    while ((entry = %orig(directory)) != NULL) {
+        NSString *name = StringFromPath(entry->d_name);
+        NSString *fullPath = [directoryPath stringByAppendingPathComponent:name];
+        if (ShouldHidePath(fullPath, @"readdir")) continue;
+        return entry;
+    }
+    return NULL;
+}
+%hookf(DIR *, opendir, const char *path) {
+    NSString *value = ResolvePathAt(AT_FDCWD, path);
+    if (ShouldHidePath(value, @"opendir")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(const char *, getenv, const char *name) {
