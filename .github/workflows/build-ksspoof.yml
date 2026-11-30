@@ -1,0 +1,54 @@
+name: Build KSSpoof rootless DEB
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - codex/ksspoof-module-20261130
+    paths:
+      - 'modules/KSSpoof/**'
+      - '.github/workflows/build-ksspoof.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ksspoof:
+    runs-on: macos-15-intel
+    timeout-minutes: 35
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install packaging tools
+        run: brew install ldid dpkg
+
+      - name: Install Theos and iOS SDK
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
+          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
+          rsync -a "$RUNNER_TEMP/theos-sdks/" "$GITHUB_WORKSPACE/theos/sdks/"
+          test -n "$(find "$GITHUB_WORKSPACE/theos/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' -print -quit)"
+
+      - name: Build and verify KSSpoof DEB
+        env:
+          THEOS: ${{ github.workspace }}/theos
+        run: |
+          set -euo pipefail
+          make -C modules/KSSpoof clean package FINALPACKAGE=1
+          PACKAGE="$(find modules/KSSpoof/packages -maxdepth 1 -type f -name '*.deb' -print -quit)"
+          test -n "$PACKAGE"
+          dpkg-deb --info "$PACKAGE"
+          dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.dylib'
+          dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.plist'
+          dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/KSSnapshot/fp.json'
+          dpkg-deb -f "$PACKAGE" Package Version Architecture
+
+      - name: Upload KSSpoof package
+        uses: actions/upload-artifact@v4
+        with:
+          name: KSSpoof-rootless-deb
+          path: modules/KSSpoof/packages/*.deb
+          if-no-files-found: error
+          retention-days: 14
