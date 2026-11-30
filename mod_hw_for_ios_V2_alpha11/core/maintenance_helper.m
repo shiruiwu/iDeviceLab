@@ -766,6 +766,23 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
         ![status[@"bundleIdentifier"] isEqualToString:bundleID]) {
         return Failure(@"尚未读取到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”；没有运行记录通常表示 Hook 尚未注入，或 Core 未收到状态回报。");
     }
+    // A stored startup report survives app exits and Manager launches. Never present
+    // its field self-test as current unless the recorded PID is still the requested app.
+    NSNumber *reportedPID = [status[@"processID"] isKindOfClass:NSNumber.class] ? status[@"processID"] : nil;
+    pid_t processID = reportedPID.intValue;
+    NSString *liveBundleID = nil;
+    if (processID > 1 && kill(processID, 0) == 0)
+        liveBundleID = ApplicationBundleIdentifierForPID(processID);
+    if (![liveBundleID isEqualToString:bundleID]) {
+        NSDate *recordedAt = [status[@"timestamp"] isKindOfClass:NSDate.class] ? status[@"timestamp"] : nil;
+        NSDateFormatter *staleFormatter = [[NSDateFormatter alloc] init];
+        staleFormatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        staleFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        NSString *time = recordedAt ? [staleFormatter stringFromDate:recordedAt] : @"未知";
+        return Failure([NSString stringWithFormat:
+            @"读取到的是历史 Hook 启动记录（PID %@，记录时间 %@），目标 App 当前进程未运行；这些字段通过不代表当前运行状态。请打开目标 App 后重新检查。",
+            reportedPID ?: @"未知", time]);
+    }
     BOOL configLoaded = [status[@"configLoaded"] respondsToSelector:@selector(boolValue)] &&
                         [status[@"configLoaded"] boolValue];
     BOOL mgAnswer = [status[@"mgCopyAnswerInstalled"] respondsToSelector:@selector(boolValue)] &&
@@ -786,7 +803,7 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
                             ([source isEqualToString:@"global"] ? @"全局配置" :
                              ([source isEqualToString:@"legacy"] ? @"旧路径配置" : @"无有效配置"));
     NSString *output = [NSString stringWithFormat:
-        @"目标 App Hook 启动记录：%@\n配置来源：%@\n配置解析：%@\nMGCopyAnswer：%@\nMGCopyMultipleAnswers：%@\nsysctlbyname：%@\n初始化阶段：%@\n进程 PID：%@\n记录时间：%@",
+        @"目标 App Hook 运行记录：%@\n进程校验：当前 PID 属于目标 App\n配置来源：%@\n配置解析：%@\nMGCopyAnswer：%@\nMGCopyMultipleAnswers：%@\nsysctlbyname：%@\n初始化阶段：%@\n进程 PID：%@\n记录时间：%@",
         bundleID, sourceText, configLoaded ? @"成功" : @"失败/未找到",
         mgAnswer ? @"已安装" : @"未安装",
         mgMultiple ? @"已安装" : @"未安装",
