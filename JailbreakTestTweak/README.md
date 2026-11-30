@@ -7,6 +7,7 @@
 - 诊断页面通过 127.0.0.1 本机回环接口读取报告；Hook 事件由目标进程发送给本机报告服务保存，避免目标 App 沙盒无法写入系统日志目录
 - 本地报告服务只绑定回环地址，不监听局域网网卡
 - 共存测试模式避免整片隐藏 `/var/jb/` 与 `/Library/MobileSubstrate/`，并保留管理器配置、dylib 和 Substrate runtime；管理器源码无需修改
+- 检测到管理器时，JBT 延迟到其他 tweak 构造函数完成后再安装测试 hooks，避免抢先影响管理器初始化
 - 报告服务由 rootless LaunchDaemon 启动；启动诊断写入 `/var/mobile/Library/Logs/JailbreakTestTweak/install.log`
 - 模拟模式优先从本机报告服务读取，避免目标 App 沙盒无法读取偏好文件造成界面与 Hook 状态不一致
 

@@ -1,6 +1,7 @@
 %config(generator=libhooker);
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+#import <dispatch/dispatch.h>
 #import <mach-o/dyld.h>
 #import <sys/sysctl.h>
 #import <sys/types.h>
@@ -339,16 +340,23 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
         // Detect before installing our dyld hooks so the manager can keep its
         // substrate runtime visible throughout its own initialization.
         gManagerLoaded = IsProfileManagerLoaded();
-        int serverMode = ReadEnabledFromReportDaemon();
-        if (serverMode >= 0) {
-            gEnabled = serverMode == 1;
-        } else {
-            NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
-            gEnabled = [config[@"enabled"] boolValue];
-        }
-        %init(JBTObjC);
-        %init;
-        Record(@"module", @"JailbreakTestTweak", gManagerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
-        if (gManagerLoaded) NSLog(@"[JBT] Profile manager detected; JBT uses narrow path hiding and preserves its Substrate runtime.");
+        // Let all injected tweak constructors finish before JBT starts altering
+        // process-wide API results. This gives the profile manager the first
+        // chance to load its profile and register its parameter hooks.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @autoreleasepool {
+                int serverMode = ReadEnabledFromReportDaemon();
+                if (serverMode >= 0) {
+                    gEnabled = serverMode == 1;
+                } else {
+                    NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
+                    gEnabled = [config[@"enabled"] boolValue];
+                }
+                %init(JBTObjC);
+                %init;
+                Record(@"module", @"JailbreakTestTweak", gManagerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
+                if (gManagerLoaded) NSLog(@"[JBT] Profile manager detected; JBT hooks initialized after manager constructors.");
+            }
+        });
     }
 }
