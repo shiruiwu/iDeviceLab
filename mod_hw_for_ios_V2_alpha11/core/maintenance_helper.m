@@ -434,8 +434,23 @@ static int RunFixedTool(const char *path, NSArray<NSString *> *arguments, NSStri
     NSString *toolPath = [NSString stringWithFormat:@"%@/usr/bin:%@/bin:/usr/bin:/bin:/usr/sbin:/sbin",
                           bootstrapRoot ?: @"", bootstrapRoot ?: @""];
     setenv("PATH", toolPath.UTF8String, 1);
-    char *argv[6] = {(char *)shellPath, (char *)path, NULL, NULL, NULL, NULL};
-    for (NSUInteger i = 0; i < arguments.count && i < 3; i++) argv[i + 2] = (char *)arguments[i].UTF8String;
+    // argv includes sh, script, up to five script arguments, then NULL.
+    // Cleanup needs four arguments (bundle ID, confirmation, validated
+    // container path, executable); the old three-argument cap dropped the
+    // executable and made cleanup stop at the script's usage check.
+    if (arguments.count > 5) {
+        posix_spawn_file_actions_destroy(&actions);
+        posix_spawnattr_destroy(&attributes);
+        close(pipes[0]);
+        close(pipes[1]);
+        if (output) *output = @"维护脚本参数过多；拒绝执行。";
+        return 125;
+    }
+    char *argv[8] = {0};
+    argv[0] = (char *)shellPath;
+    argv[1] = (char *)path;
+    for (NSUInteger i = 0; i < arguments.count; i++) argv[i + 2] = (char *)arguments[i].UTF8String;
+    argv[arguments.count + 2] = NULL;
     pid_t child = 0;
     int spawnError = posix_spawn(&child, shellPath, &actions, &attributes, argv, environ);
     posix_spawn_file_actions_destroy(&actions);
