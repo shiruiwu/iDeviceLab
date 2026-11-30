@@ -1026,7 +1026,7 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
                 : (!success ? @"Keychain 清理失败；旧版状态没有删除后复核数据" : (matchedItemCount > 0
                     ? [NSString stringWithFormat:@"Keychain 清理请求完成；删除前命中 %lu 条，但旧版状态没有删除后复核数据", (unsigned long)matchedItemCount]
                     : @"Keychain 任务完成，但目标 App 声明的访问组没有命中可删除的本机条目"));
-            if (appGroupCleanupSuccess) {
+            if ([appGroupCleanupSuccess boolValue]) {
                 summary = [summary stringByAppendingFormat:@"；App Group 容器已检查 %lu 个，仍有 %lu 个未清空",
                            (unsigned long)appGroupContainerCount, (unsigned long)appGroupRemainingCount];
             } else {

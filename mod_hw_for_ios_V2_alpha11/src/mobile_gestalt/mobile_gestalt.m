@@ -1569,6 +1569,11 @@ static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInte
       }
     }
     NSArray<NSString *> *remaining = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
+    if (![remaining isKindOfClass:NSArray.class]) {
+      success = NO; remainingGroups++;
+      if (failureReason && !*failureReason) *failureReason = [NSString stringWithFormat:@"无法复核 App Group 容器 %@。", group];
+      continue;
+    }
     NSUInteger remainingCount = 0;
     for (NSString *child in remaining)
       if (![child isEqualToString:@".com.apple.mobile_container_manager.metadata.plist"]) remainingCount++;
