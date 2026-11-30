@@ -27,9 +27,11 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos.git "$GITHUB_WORKSPACE/theos"
-          git clone --depth 1 https://github.com/theos/sdks.git "$RUNNER_TEMP/theos-sdks"
-          rsync -a "$RUNNER_TEMP/theos-sdks/" "$GITHUB_WORKSPACE/theos/sdks/"
-          test -n "$(find "$GITHUB_WORKSPACE/theos/sdks" -maxdepth 1 -type d -name 'iPhoneOS*.sdk' -print -quit)"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          mkdir -p "$GITHUB_WORKSPACE/theos/sdks"
+          ln -s "$SDK_PATH" "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
+          test -d "$GITHUB_WORKSPACE/theos/sdks/iPhoneOS${SDK_VERSION}.sdk"
 
       - name: Build and verify KSSpoof DEB
         env:
