@@ -16,6 +16,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/time.h>
 #include <time.h>
 #include <stdlib.h>
@@ -506,22 +507,25 @@ static BOOL ValidMACAddress(NSString *value) {
 }
 
 static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) {
-    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 18) {
-        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 18 个字段。";
+    if (![profile isKindOfClass:NSDictionary.class] || profile.count == 0 || profile.count > 32) {
+        if (errorMessage) *errorMessage = @"Hook 配置必须是非空字典，最多 32 个字段。";
         return NO;
     }
     NSSet *stringKeys = [NSSet setWithArray:@[
         @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
         @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
-        @"ProductType", @"HWModelStr", @"IDFA", @"IDFV", @"PhoneNumber"
+        @"ProductType", @"HWModelStr", @"ProductVersion", @"BuildVersion", @"IDFA", @"IDFV", @"PhoneNumber",
+        @"Language", @"Region", @"TimeZone", @"Network"
     ]];
     NSSet *booleanKeys = [NSSet setWithArray:@[
         @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData"
     ]];
     NSSet *integerKeys = [NSSet setWithArray:@[@"BatteryPercent", @"MemoryGB"]];
+    NSSet *coordinateKeys = [NSSet setWithArray:@[@"Latitude", @"Longitude"]];
     for (id rawKey in profile) {
         if (![rawKey isKindOfClass:NSString.class] ||
-            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey] && ![integerKeys containsObject:rawKey])) {
+            (![stringKeys containsObject:rawKey] && ![booleanKeys containsObject:rawKey] &&
+             ![integerKeys containsObject:rawKey] && ![coordinateKeys containsObject:rawKey])) {
             if (errorMessage) *errorMessage = @"Hook 配置包含未允许的字段。";
             return NO;
         }
@@ -551,17 +555,42 @@ static BOOL ValidateHookProfile(NSDictionary *profile, NSString **errorMessage) 
                 valid = MatchesCharacterSet(text, 1, 32, @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,.");
             } else if ([rawKey isEqualToString:@"HWModelStr"]) {
                 valid = MatchesCharacterSet(text, 1, 32, @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
+            } else if ([rawKey isEqualToString:@"ProductVersion"]) {
+                valid = MatchesCharacterSet(text, 3, 16, @"0123456789.") &&
+                    [text rangeOfString:@".."].location == NSNotFound &&
+                    ![text hasPrefix:@"."] && ![text hasSuffix:@"."];
+            } else if ([rawKey isEqualToString:@"BuildVersion"]) {
+                valid = MatchesCharacterSet(text, 1, 24, @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789");
             } else if ([rawKey isEqualToString:@"IDFA"] || [rawKey isEqualToString:@"IDFV"]) {
                 valid = [[NSUUID alloc] initWithUUIDString:text] != nil;
             } else if ([rawKey isEqualToString:@"PhoneNumber"]) {
                 NSString *digits = [[text componentsSeparatedByCharactersInSet:
                     [[NSCharacterSet decimalDigitCharacterSet] invertedSet]] componentsJoinedByString:@""];
-                NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"+()- ."];
+                NSCharacterSet *allowed = [NSCharacterSet characterSetWithCharactersInString:@"0123456789+()- ."];
                 valid = digits.length >= 3 && digits.length <= 20 &&
                     [text rangeOfCharacterFromSet:[allowed invertedSet]].location == NSNotFound;
+            } else if ([rawKey isEqualToString:@"Language"]) {
+                valid = [text isEqualToString:@"zh-Hans"];
+            } else if ([rawKey isEqualToString:@"Region"]) {
+                valid = [text isEqualToString:@"CN"];
+            } else if ([rawKey isEqualToString:@"TimeZone"]) {
+                valid = [text isEqualToString:@"Asia/Shanghai"];
+            } else if ([rawKey isEqualToString:@"Network"]) {
+                valid = [@[@"Wi-Fi", @"蜂窝网络"] containsObject:text];
             }
             if (!valid) {
                 if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 格式无效。", rawKey];
+                return NO;
+            }
+        } else if ([coordinateKeys containsObject:rawKey]) {
+            if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 必须是数字。", rawKey];
+                return NO;
+            }
+            double number = [value doubleValue];
+            double limit = [rawKey isEqualToString:@"Latitude"] ? 90.0 : 180.0;
+            if (!isfinite(number) || number < -limit || number > limit) {
+                if (errorMessage) *errorMessage = [NSString stringWithFormat:@"%@ 超出有效经纬度范围。", rawKey];
                 return NO;
             }
         } else if ([integerKeys containsObject:rawKey]) {
@@ -789,6 +818,18 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
         ![status[@"bundleIdentifier"] isEqualToString:bundleID]) {
         return Failure(@"尚未读取到目标 App 的 Hook 启动记录。请在目标 App 前台运行时点“检查 Hook”；没有运行记录通常表示 Hook 尚未注入，或 Core 未收到状态回报。");
     }
+    // Hook reports are persisted across launches. Never present an old report
+    // as a live check: verify that the recorded PID still belongs to this app.
+    NSNumber *recordedPID = [status[@"processID"] respondsToSelector:@selector(intValue)] ? status[@"processID"] : nil;
+    NSString *liveBundleID = recordedPID.intValue > 0 ? ApplicationBundleIdentifierForPID((pid_t)recordedPID.intValue) : nil;
+    if (![liveBundleID isEqualToString:bundleID]) {
+        NSDate *oldTimestamp = [status[@"timestamp"] isKindOfClass:NSDate.class] ? status[@"timestamp"] : nil;
+        NSDateFormatter *oldFormatter = [[NSDateFormatter alloc] init];
+        oldFormatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+        oldFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+        NSString *oldTime = oldTimestamp ? [oldFormatter stringFromDate:oldTimestamp] : @"未知时间";
+        return Failure([NSString stringWithFormat:@"没有当前运行中的 %@ 进程可供实测。找到的是历史启动记录（PID %@，%@）；记录里的字段结果不能代表当前 Hook 状态。请打开目标 App 后再点“检查 Hook”。", bundleID, recordedPID ?: @"未知", oldTime]);
+    }
     BOOL configLoaded = [status[@"configLoaded"] respondsToSelector:@selector(boolValue)] &&
                         [status[@"configLoaded"] boolValue];
     BOOL mgAnswer = [status[@"mgCopyAnswerInstalled"] respondsToSelector:@selector(boolValue)] &&
@@ -819,46 +860,57 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     NSMutableArray<NSString *> *testLines = [NSMutableArray array];
     for (NSString *key in [[fieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
         NSString *result = fieldTests[key];
-        NSString *resultText = [result isEqualToString:@"pass"] ? @"通过（接口返回值匹配配置）" :
-                               ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" : @"无法测试（接口不可用）");
+        NSString *resultText = [result isEqualToString:@"pass"] ? @"通过" :
+                               ([result isEqualToString:@"fail"] ? @"失败（返回值不匹配配置）" :
+                                ([result isEqualToString:@"type-mismatch"] ? @"失败（接口返回类型与配置格式不同）" :
+                                 ([result isEqualToString:@"value-mismatch"] ? @"失败（接口返回了值，但与配置不一致）" :
+                                  ([result isEqualToString:@"no-answer"] ? @"失败（接口未返回值；配置替换未生效）" :
+                                    ([result isEqualToString:@"partial"] ? @"部分生效（网络标记可模拟；不包含限速或丢包）" :
+                                     ([result isEqualToString:@"not-configured"] ? @"未配置（当前 Hook 未收到该字段）" : @"无法测试（接口不可用）"))))));
         [testLines addObject:[NSString stringWithFormat:@"%@：%@", key, resultText]];
     }
     output = [output stringByAppendingFormat:@"\n字段自检（本进程主动查询，不显示标识值）：\n%@",
               testLines.count ? [testLines componentsJoinedByString:@"\n"] : @"没有可自检的已配置字段；请重新启动目标 App 生成记录。"];
+    output = [output stringByAppendingString:@"\n机型/系统版本按接口分别实测：MobileGestalt、Foundation、sysctlbyname 与 sysctl MIB；未配置项不会标为通过。"];
     return @{@"ok": @YES, @"action": @"hook-status", @"output": output};
 }
 
 static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
-    NSString *containerDiagnostic = nil;
-    NSString *container = FindUniqueAppContainer(bundleID, &containerDiagnostic);
-    if (!container) return Failure([NSString stringWithFormat:@"无法读取 Keychain 清理状态。%@", containerDiagnostic ?: @"无法唯一定位目标 App 数据容器。"]);
-    NSString *cache = [[container stringByAppendingPathComponent:@"Library"] stringByAppendingPathComponent:@"Caches"];
-    NSString *requestPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
-    NSString *resultPath = [cache stringByAppendingPathComponent:@".modhw-keychain-clean.result.plist"];
-    struct stat metadata;
-    if (lstat(resultPath.fileSystemRepresentation, &metadata) == 0) {
-        if (!S_ISREG(metadata.st_mode)) return Failure(@"Keychain 清理结果文件类型不安全。");
-        NSDictionary *result = [NSDictionary dictionaryWithContentsOfFile:resultPath];
-        if (![result isKindOfClass:NSDictionary.class] ||
-            ![result[@"bundleIdentifier"] isEqualToString:bundleID]) {
-            return Failure(@"Keychain 清理结果与目标 App 不匹配。");
+    // Read the mobile-owned status mirror. Do not enumerate Data/Application:
+    // iOS may deny that directory even when the Root Helper can perform cleanup.
+    struct passwd *mobile = getpwnam("mobile");
+    NSString *sharedDirectory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
+    NSString *sharedPath = [[sharedDirectory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
+    struct stat sharedDirectoryStat, sharedStat;
+    if (mobile && lstat(sharedDirectory.fileSystemRepresentation, &sharedDirectoryStat) == 0 &&
+        S_ISDIR(sharedDirectoryStat.st_mode) && sharedDirectoryStat.st_uid == mobile->pw_uid &&
+        (sharedDirectoryStat.st_mode & 0777) == 0700 && lstat(sharedPath.fileSystemRepresentation, &sharedStat) == 0) {
+        if (!S_ISREG(sharedStat.st_mode) || sharedStat.st_uid != mobile->pw_uid || (sharedStat.st_mode & 0777) != 0600)
+            return Failure(@"Keychain 清理状态文件权限校验失败。");
+        NSDictionary *shared = [NSDictionary dictionaryWithContentsOfFile:sharedPath];
+        if (![shared isKindOfClass:NSDictionary.class] || ![shared[@"bundleIdentifier"] isEqualToString:bundleID])
+            return Failure(@"Keychain 清理状态与目标 App 不匹配。");
+        if ([shared[@"state"] isEqualToString:@"pending"])
+            return @{ @"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
+                      @"output": @"Keychain 清理任务已排队，尚未收到目标 App 的完成回报。请打开目标 App 一次，再检查结果。" };
+        if ([shared[@"state"] isEqualToString:@"completed"] && [shared[@"success"] respondsToSelector:@selector(boolValue)]) {
+            BOOL success = [shared[@"success"] boolValue];
+            NSUInteger matchedItemCount = [shared[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? [shared[@"matchedItemCount"] unsignedIntegerValue] : 0;
+            NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
+            NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+            formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
+            formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+            NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
+            NSString *summary = !success ? @"Keychain 清理失败" : (matchedItemCount > 0
+                ? [NSString stringWithFormat:@"Keychain 清理完成；清理前命中 %lu 条本机条目", (unsigned long)matchedItemCount]
+                : @"Keychain 任务完成，但目标私有组没有命中可删除的本机条目");
+            return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
+                      @"output": [NSString stringWithFormat:@"%@。\n完成时间：%@\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组、iCloud 同步项目、App Groups 及服务端数据不在此范围。若登录信息仍存在，需继续确认其存储位置。", summary, time] };
         }
-        BOOL success = [result[@"success"] respondsToSelector:@selector(boolValue)] &&
-                       [result[@"success"] boolValue];
-        NSString *output = [NSString stringWithFormat:@"Keychain 清理%@。\n范围：%@\n逐类结果：%@",
-                            success ? @"成功" : @"失败",
-                            result[@"scope"] ?: @"未知",
-                            result[@"items"] ?: @[]];
-        if (result[@"error"]) output = [output stringByAppendingFormat:@"\n错误：%@", result[@"error"]];
-        unlink(resultPath.fileSystemRepresentation);
-        return @{@"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status", @"output": output};
     }
-    if (lstat(requestPath.fileSystemRepresentation, &metadata) == 0 && S_ISREG(metadata.st_mode)) {
-        return @{@"ok": @YES, @"pending": @YES, @"action": @"keychain-clean-status",
-                 @"output": @"Keychain 清理任务仍在等待目标 App 启动。请打开目标 App 一次，再返回管理器检查结果。"};
-    }
-    return Failure(@"没有待处理或已完成的 Keychain 清理任务。请先执行一次深度清理。");
+    return Failure(@"当前没有共享状态记录。升级后先打开目标 App 一次，让仍在队列中的清理任务执行并回报，再检查结果。此提示本身不代表清理成功或失败，也不需要重做 App 数据清理。");
 }
 
 static BOOL ApplyHookProfile(NSString *bundleID, NSDictionary *profile, BOOL global, NSString **message) {

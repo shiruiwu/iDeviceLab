@@ -122,7 +122,9 @@ struct ContentView: View {
     @State private var appInventoryStatus = "尚未读取应用清单"
     @State private var installedApps: [CoreApp] = []
     @State private var selectedProfileBundleID = ""
-    @State private var maintenanceBundleID = ""
+    // Keep the last selected target across manager launches so cleanup does not
+    // silently fall back to an empty picker on the next visit.
+    @AppStorage("maintenanceBundleID") private var maintenanceBundleID = ""
     @State private var maintenanceArchiveName = ""
     @State private var helperPaired = false
     @State private var helperStatus = "尚未检测权限助手"
@@ -133,17 +135,25 @@ struct ContentView: View {
     @State private var exportAsPerAppProfile = false
     @State private var operationRecords: [MaintenanceRecord] = []
     @State private var recordFilter = "全部"
+    @State private var showingCleanupModule = false
 
     var body: some View {
-        ProfileManagerView(
-            availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
-            appListStatus: appInventoryStatus,
-            isLoadingApps: appsLoading,
-            onRefreshApps: { checkCore() },
-            onOperation: { action, success, detail in
-                recordOperation(action, target: "改机管理", success: success, detail: detail)
+        Group {
+            if showingCleanupModule {
+                NavigationView { cleanupPage }
+            } else {
+                ProfileManagerView(
+                    availableApps: installedApps.map { ProfileAppOption(name: $0.name, bundleIdentifier: $0.bundleIdentifier) },
+                    appListStatus: appInventoryStatus,
+                    isLoadingApps: appsLoading,
+                    onRefreshApps: { checkCore() },
+                    onOperation: { action, success, detail in
+                        recordOperation(action, target: "改机管理", success: success, detail: detail)
+                    },
+                    onOpenCleanup: { showingCleanupModule = true }
+                )
             }
-        )
+        }
         .environmentObject(profileStore)
         .tint(Color(red: 0.10, green: 0.43, blue: 0.92))
         .task {
@@ -289,8 +299,6 @@ struct ContentView: View {
                         Text("快捷入口").font(.caption).foregroundStyle(.white.opacity(0.72))
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        dashboardTile("备份中心", detail: "应用数据与配置备份", icon: "externaldrive.fill", color: .blue) { backupCenterPage }
-                        dashboardTile("还原中心", detail: "校验备份并安全还原", icon: "arrow.counterclockwise.circle.fill", color: .green) { restoreCenterPage }
                         dashboardTile("清理中心", detail: "指定应用本地数据清理", icon: "sparkles", color: .purple) { cleanupPage }
                         dashboardTile("改机管理", detail: "全局设备参数配置", icon: "slider.horizontal.3", color: .orange) {
                             ProfileManagerView(
@@ -565,16 +573,53 @@ struct ContentView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     maintenanceHero(title: "深度清理", subtitle: "清理指定应用的本地数据容器", symbol: "sparkles", accent: .purple)
+                    if !helperPaired {
+                        managerCard {
+                            Label("权限助手尚未配对", systemImage: "exclamationmark.triangle.fill")
+                                .font(.headline).foregroundStyle(.orange)
+                            Text("清理操作由 Root Helper 执行。首次使用或更新管理器后，需要重新配对；完成后清理按钮才会启用。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if !helperStatus.isEmpty {
+                                Text(helperStatus).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Button(maintenanceRunning ? "正在配对…" : "配对 / 更新权限助手") {
+                                pairMaintenanceHelper()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(maintenanceRunning)
+                        }
+                    }
                     managerCard {
                         VStack(alignment: .leading, spacing: 13) {
                             Text("清理目标").font(.headline)
                             appTargetPicker
-                            Label("清理 Documents、Library、Caches 等容器内容", systemImage: "checkmark.circle.fill").foregroundStyle(.blue)
-                            Label("清理前自动备份并校验 SHA-256", systemImage: "checkmark.shield.fill").foregroundStyle(.blue)
-                            Label("失败时从清理前快照自动回滚", systemImage: "arrow.uturn.backward.circle.fill").foregroundStyle(.blue)
+                            Divider()
+                            HStack {
+                                Text("数据项").font(.subheadline.weight(.semibold))
+                                Spacer()
+                                Text("处理方式").font(.subheadline.weight(.semibold))
+                            }
+                            cleanupScopeRow("本地聊天记录及 App 数据", result: "清理")
+                            cleanupScopeRow("App 内图片、视频、下载文件", result: "清理")
+                            cleanupScopeRow("缓存、临时文件", result: "清理")
+                            cleanupScopeRow("本地数据库、偏好设置", result: "清理")
+                            cleanupScopeRow("App 私有 Keychain 条目", result: "下次启动清理", preserved: false)
+                            cleanupScopeRow("App 安装记录", result: "保留", preserved: true)
+                            cleanupScopeRow("iOS 容器注册信息", result: "保留", preserved: true)
+                            cleanupScopeRow("系统权限及运行服务", result: "保留", preserved: true)
+                            Text("本地数据按整个 App 容器清理，不支持逐项勾选。只清理保存在 App 私有容器中的文件；系统照片图库、共享容器、App Groups、iCloud 同步数据和服务端记录不在范围内。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Label("清理会直接删除目标 App 的本地容器数据，无法通过本模块恢复", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             Divider()
                             Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
                                 .font(.footnote).foregroundStyle(.secondary)
+                            if helperPaired && maintenanceBundleID.isEmpty {
+                                Label("请先选择目标 App", systemImage: "info.circle")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            } else if helperPaired {
+                                Label("权限助手已配对，可以清理所选 App", systemImage: "checkmark.circle.fill")
+                                    .font(.footnote).foregroundStyle(.green)
+                            }
                             Button(maintenanceRunning ? "正在清理…" : "立即清理") {
                                 pendingMaintenanceAction = "clean"
                                 showMaintenanceConfirmation = true
@@ -602,14 +647,38 @@ struct ContentView: View {
             }
         }
         .confirmationDialog("确认深度清理指定应用", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
-            Button("确认清理并自动备份", role: .destructive) { performMaintenance("clean") }
+            Button("确认清理（不备份，无法撤销）", role: .destructive) { performMaintenance("clean") }
             Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
         } message: {
-            Text("此操作将清空所选应用的本地数据容器，并在目标 App 下次启动时删除其私有 Keychain 访问组中的本机条目。Keychain 不包含在本地备份内，删除后无法通过本工具还原；共享组和 iCloud 同步条目不会删除。请先完全退出目标应用。")
+            Text("此操作直接清空所选应用的本地数据容器，不创建备份或回滚快照；完成后无法通过本工具恢复。Keychain 清理任务会在目标 App 下次启动时执行，仅处理私有访问组的本机条目；共享组、App Groups 与 iCloud 同步条目不在范围内。请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                Button {
+                    showingCleanupModule = false
+                } label: {
+                    Label("返回", systemImage: "chevron.left")
+                }
+            }
+        }
+    }
+
+    private func cleanupScopeRow(_ title: String, result: String, preserved: Bool = false) -> some View {
+        HStack(spacing: 10) {
+            Text(title).font(.subheadline)
+            Spacer(minLength: 8)
+            Text(result)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(preserved ? Color.green : Color(red: 0.12, green: 0.52, blue: 0.31))
+                .padding(.horizontal, 9)
+                .padding(.vertical, 4)
+                .background((preserved ? Color.green : Color.mint).opacity(0.14))
+                .clipShape(Capsule())
+        }
+        .padding(.vertical, 3)
     }
 
         private var appTargetPicker: some View {
@@ -937,7 +1006,7 @@ struct ContentView: View {
                     showMaintenanceConfirmation = true
                 }
                 .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty)
-                Text("还原前会先校验所选备份；还原脚本保留回滚快照。清理脚本会先自动备份并校验，再清理目标容器。")
+                Text("还原前会先校验所选备份；还原脚本保留回滚快照。清理会直接删除目标容器且不创建回滚快照。")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if maintenanceRunning || !maintenanceResult.isEmpty {
@@ -1184,11 +1253,11 @@ struct ContentView: View {
                 }
                 let detail = detailParts.joined(separator: "\n")
                 maintenanceResult = result.ok ? detail : "操作失败：\n\(detail)"
-                if action == "clean" && result.ok {
+                if action == "clean" && result.ok && outputText.contains("Keychain 清理状态：已排队；目标 App 下次启动时执行") {
                     maintenanceResult += "\n\n钥匙串清理任务已排队。请打开目标 App 一次，返回管理器后点击“检查 Keychain 清理结果”。"
                 }
                 recordOperation(action, target: bundleID.isEmpty ? archive : bundleID, success: result.ok, detail: detail)
-                if result.ok && ["backup", "restore", "clean"].contains(action) {
+                if result.ok && ["backup", "restore"].contains(action) {
                     fetchBackups()
                 }
                 checkMaintenanceHelper()

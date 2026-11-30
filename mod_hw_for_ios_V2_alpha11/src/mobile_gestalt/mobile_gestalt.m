@@ -15,6 +15,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
+#import <CoreLocation/CoreLocation.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <sys/stat.h>
 #include <unistd.h>
 #if __arm64e__
@@ -79,10 +81,23 @@ static BOOL gModHWConfigLoaded = NO;
 static BOOL gModHWMGCopyAnswerInstalled = NO;
 static BOOL gModHWMGCopyMultipleAnswersInstalled = NO;
 static BOOL gModHWSysctlByNameInstalled = NO;
+static BOOL gModHWSysctlInstalled = NO;
+static BOOL gModHWOSVersionHooksInstalled = NO;
 static BOOL gModHWBatteryHookInstalled = NO;
 static BOOL gModHWMemoryHookInstalled = NO;
+static BOOL gModHWLocationHookInstalled = NO;
 static uint64_t gModHWConfiguredMemoryBytes = 0;
+static CLLocationCoordinate2D gModHWConfiguredCoordinate = {0, 0};
+static BOOL gModHWLocationConfigured = NO;
+static BOOL gModHWLocaleHooksInstalled = NO;
+static BOOL gModHWNetworkHookInstalled = NO;
 static NSDictionary *gModHWFieldTests = nil;
+static NSDictionary *gModHWKeychainCleanupStatus = nil;
+typedef CFStringRef (*CopyPhoneNumberFunction)(void);
+static CopyPhoneNumberFunction gModHWPhoneNumberEntryPoint = NULL;
+static BOOL gModHWPhoneNumberHookInstalled = NO;
+static void InstallPhoneNumberHook(void);
+static BOOL IsValidKeychainCleanupRequestID(NSString *value);
 
 OBJC_EXPORT const char *object_getClassName(id obj);
 
@@ -306,7 +321,9 @@ static NSDictionary *FetchHookModelFromCore(NSString *bundleID, NSString **sourc
       ![modelString isKindOfClass:NSString.class] || modelString.length == 0 ||
       ![@[@"per-app", @"global", @"legacy"] containsObject:profileSource]) return nil;
   if (source) *source = profileSource;
-  return @{ @"ProductType": productType, @"HWModelStr": modelString };
+  // Core now returns a key-filtered, Bundle-ID-scoped profile. Keep the full
+  // response so this fallback preserves numeric test values as well as model IDs.
+  return profile;
 }
 
 static NSDictionary *FetchHookProfileFromHelper(NSString *bundleID, NSString **source) {
@@ -439,8 +456,8 @@ void initPrefFile(){
   BOOL hasModelProfile = [cf_device[@"ProductType"] isKindOfClass:NSString.class] &&
                          [cf_device[@"HWModelStr"] isKindOfClass:NSString.class];
   gModHWConfigLoaded = (cf_device != nil && cf_device.count > 0 && (hasUniqueDeviceID || hasModelProfile));
-  // Compatibility fallback for older Core builds. It intentionally contains
-  // model fields only; new helper builds supply the full validated profile.
+  // Compatibility fallback for a missing helper response. Current Core returns
+  // the complete key-filtered profile, including metrics and location fields.
   if ([gModHWConfigSource isEqualToString:@"legacy"] || !hasModelProfile) {
     NSString *coreSource = nil;
     NSDictionary *modelProfile = FetchHookModelFromCore(bundleID, &coreSource);
@@ -473,7 +490,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       NSLog(@"[mod_hw] Cannot create Hook status directory: %@.", directoryError.localizedDescription);
       return;
     }
-    NSDictionary *status = @{
+    NSMutableDictionary *status = [[@{
       @"bundleIdentifier": bundleID,
       @"configSource": gModHWConfigSource ?: @"none",
       @"configLoaded": @(gModHWConfigLoaded),
@@ -484,7 +501,9 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
       @"fieldTests": gModHWFieldTests ?: @{},
       @"processID": @(getpid()),
       @"timestamp": [NSDate date]
-    };
+    } mutableCopy] autorelease];
+    if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class])
+      status[@"keychainCleanup"] = gModHWKeychainCleanupStatus;
     NSString *statusPath = [cache stringByAppendingPathComponent:@".modhw-hook-status.plist"];
     if (![status writeToFile:statusPath atomically:YES] || chmod(statusPath.fileSystemRepresentation, 0600) != 0) {
       NSLog(@"[mod_hw] Cannot persist Hook runtime status for %@.", bundleID);
@@ -494,7 +513,10 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
     // mobile-owned shared directory that the helper can safely read.
     if (bundleID.length > 0 && [bundleID rangeOfCharacterFromSet:
         [[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"] invertedSet]].location == NSNotFound) {
+      int reportAttempts = [gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class] ? 8 : 1;
+      for (int reportAttempt = 0; reportAttempt < reportAttempts; ++reportAttempt) {
       int fd = socket(AF_INET, SOCK_STREAM, 0);
+      BOOL reportSent = NO;
       if (fd >= 0) {
         struct timeval timeout = {.tv_sec = 0, .tv_usec = 250000};
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
@@ -508,20 +530,33 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           NSMutableArray<NSString *> *testTokens = [NSMutableArray array];
           for (NSString *key in [[gModHWFieldTests allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
             NSString *result = gModHWFieldTests[key];
-            if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] || [result isEqualToString:@"unavailable"])
+            if ([result isEqualToString:@"pass"] || [result isEqualToString:@"fail"] ||
+                [result isEqualToString:@"unavailable"] || [result isEqualToString:@"no-answer"] ||
+                [result isEqualToString:@"type-mismatch"] || [result isEqualToString:@"value-mismatch"] ||
+                [result isEqualToString:@"partial"])
               [testTokens addObject:[NSString stringWithFormat:@"%@:%@", key, result]];
           }
           NSString *fieldTests = [testTokens componentsJoinedByString:@","];
           NSString *encodedTests = [fieldTests stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
+          NSString *keychainReport = @"";
+          if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class]) {
+            NSString *requestID = gModHWKeychainCleanupStatus[@"requestID"];
+            NSNumber *success = gModHWKeychainCleanupStatus[@"success"];
+            NSNumber *matchedCount = gModHWKeychainCleanupStatus[@"matchedItemCount"];
+            if (IsValidKeychainCleanupRequestID(requestID) && [success respondsToSelector:@selector(boolValue)])
+              keychainReport = [NSString stringWithFormat:@"%@-%d-%lu", requestID, [success boolValue],
+                  (unsigned long)([matchedCount respondsToSelector:@selector(unsignedIntegerValue)] ? [matchedCount unsignedIntegerValue] : 0)];
+          }
           NSString *target = [NSString stringWithFormat:
-              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@",
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTests=%@&keychain=%@",
               bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
               gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
               gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
-              getpid(), [NSDate date].timeIntervalSince1970, encodedTests];
+              getpid(), [NSDate date].timeIntervalSince1970, encodedTests, keychainReport];
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
+          size_t requestLength = remaining;
           while (remaining > 0) {
             ssize_t sent = send(fd, bytes, remaining, 0);
             if (sent < 0 && errno == EINTR) continue;
@@ -529,8 +564,14 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
             bytes += sent;
             remaining -= (size_t)sent;
           }
+          char response[256] = {0};
+          ssize_t received = remaining == 0 ? recv(fd, response, sizeof(response) - 1, 0) : -1;
+          reportSent = (remaining == 0 && requestLength > 0 && received > 0 && strstr(response, " 200 ") != NULL);
         }
         close(fd);
+      }
+      if (reportSent) break;
+      if (reportAttempt + 1 < reportAttempts) usleep(250000);
       }
     }
   }
@@ -730,11 +771,10 @@ static CFTypeRef DeviceDataFilter(CFTypeRef prop,uint32_t *outTypeCode){
   CFTypeRef return_value = nil;
   return_value = ChooseCallHookedMGCopyAnswer(prop, outTypeCode, false);
   // NSLog(@"hook_key_no:%@=%@",prop, return_value);
-  if (return_value==nil) {
-    return return_value;
-  }
+  if (prop == NULL || CFGetTypeID(prop) != CFStringGetTypeID()) return return_value;
   CFStringRef pkey = CFStringCreateCopy(kCFAllocatorDefault, prop);
   NSString* key = (NSString*)CFBridgingRelease(pkey);
+  if (![key isKindOfClass:NSString.class]) return return_value;
   id aaaaa = [cf_device objectForKey:key];
   if (aaaaa == nil) {
     for (int i = 0; keyMappingTable[i].obfuscatedKey != NULL; ++i) {
@@ -749,6 +789,9 @@ static CFTypeRef DeviceDataFilter(CFTypeRef prop,uint32_t *outTypeCode){
       return return_value;
     }
   }
+  // Some identifier answers are intentionally unavailable from the system
+  // on modern iOS. A configured answer must still be usable in that case.
+  if (return_value == nil) return CFBridgingRetain(aaaaa);
   if (CFGetTypeID(return_value) != CFGetTypeID((__bridge CFTypeRef)aaaaa)){
     // NSLog(@"hook_key_except:%@=%@:%s=%s",prop, return_value, object_getClassName(return_value), object_getClassName(aaaaa));
     return return_value;
@@ -996,6 +1039,10 @@ static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, v
       return CopyModelValue(MachineData, (size_t)MachineDataLen, oldp, oldlenp);
     if (strcmp(name, "hw.memsize") == 0 && gModHWConfiguredMemoryBytes > 0)
       return CopyRawValue(&gModHWConfiguredMemoryBytes, sizeof(gModHWConfiguredMemoryBytes), oldp, oldlenp);
+    if (strcmp(name, "kern.osproductversion") == 0 && [cf_device[@"ProductVersion"] isKindOfClass:NSString.class])
+      return CopyModelValue([cf_device[@"ProductVersion"] UTF8String], [cf_device[@"ProductVersion"] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1, oldp, oldlenp);
+    if (strcmp(name, "kern.osversion") == 0 && [cf_device[@"BuildVersion"] isKindOfClass:NSString.class])
+      return CopyModelValue([cf_device[@"BuildVersion"] UTF8String], [cf_device[@"BuildVersion"] lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1, oldp, oldlenp);
   }
   return orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
 }
@@ -1003,6 +1050,36 @@ static int replace_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, v
 static void hook_sysctlbyname() {
   CallMSHookFunction((void*)sysctlbyname, (void*)replace_sysctlbyname, (void**)&orig_sysctlbyname);
   gModHWSysctlByNameInstalled = (orig_sysctlbyname != NULL);
+}
+
+static NSString *(*orig_UIDeviceSystemVersion)(id, SEL) = NULL;
+static NSString *replace_UIDeviceSystemVersion(id self, SEL selector) {
+  NSString *configured = [cf_device[@"ProductVersion"] isKindOfClass:NSString.class] ? cf_device[@"ProductVersion"] : nil;
+  return configured ?: (orig_UIDeviceSystemVersion ? orig_UIDeviceSystemVersion(self, selector) : @"");
+}
+
+static NSOperatingSystemVersion (*orig_NSProcessInfoOperatingSystemVersion)(id, SEL) = NULL;
+static NSOperatingSystemVersion replace_NSProcessInfoOperatingSystemVersion(id self, SEL selector) {
+  NSString *configured = [cf_device[@"ProductVersion"] isKindOfClass:NSString.class] ? cf_device[@"ProductVersion"] : nil;
+  if (configured.length > 0) {
+    NSArray<NSString *> *parts = [configured componentsSeparatedByString:@"."];
+    NSOperatingSystemVersion version = {0, 0, 0};
+    if (parts.count > 0) version.majorVersion = parts[0].integerValue;
+    if (parts.count > 1) version.minorVersion = parts[1].integerValue;
+    if (parts.count > 2) version.patchVersion = parts[2].integerValue;
+    return version;
+  }
+  return orig_NSProcessInfoOperatingSystemVersion ? orig_NSProcessInfoOperatingSystemVersion(self, selector) : (NSOperatingSystemVersion){0, 0, 0};
+}
+
+static void hook_operating_system_version_apis(void) {
+  Class deviceClass = objc_getClass("UIDevice");
+  Class processInfoClass = objc_getClass("NSProcessInfo");
+  if (deviceClass != Nil)
+    _HookMessage(deviceClass, "systemVersion", (void *)replace_UIDeviceSystemVersion, (void **)&orig_UIDeviceSystemVersion);
+  if (processInfoClass != Nil)
+    _HookMessage(processInfoClass, "operatingSystemVersion", (void *)replace_NSProcessInfoOperatingSystemVersion, (void **)&orig_NSProcessInfoOperatingSystemVersion);
+  gModHWOSVersionHooksInstalled = orig_UIDeviceSystemVersion != NULL && orig_NSProcessInfoOperatingSystemVersion != NULL;
 }
 
 static float (*orig_UIDeviceBatteryLevel)(id, SEL) = NULL;
@@ -1018,6 +1095,142 @@ static uint64_t replace_NSProcessInfoPhysicalMemory(id self, SEL selector) {
   return orig_NSProcessInfoPhysicalMemory ? orig_NSProcessInfoPhysicalMemory(self, selector) : 0;
 }
 
+static NSString *ConfiguredLocaleIdentifier(void) {
+  NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+  NSString *region = [cf_device[@"Region"] isKindOfClass:NSString.class] ? cf_device[@"Region"] : nil;
+  if (language.length == 0 || region.length == 0) return nil;
+  return [NSString stringWithFormat:@"%@_%@", language, region];
+}
+
+static id ConfiguredLocale(void) {
+  NSString *identifier = ConfiguredLocaleIdentifier();
+  return identifier ? [[[NSLocale alloc] initWithLocaleIdentifier:identifier] autorelease] : nil;
+}
+
+static id (*orig_NSLocaleCurrentLocale)(id, SEL) = NULL;
+static id replace_NSLocaleCurrentLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleCurrentLocale ? orig_NSLocaleCurrentLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocaleSystemLocale)(id, SEL) = NULL;
+static id replace_NSLocaleSystemLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleSystemLocale ? orig_NSLocaleSystemLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocaleAutoupdatingCurrentLocale)(id, SEL) = NULL;
+static id replace_NSLocaleAutoupdatingCurrentLocale(id self, SEL selector) {
+  id locale = ConfiguredLocale();
+  return locale ?: (orig_NSLocaleAutoupdatingCurrentLocale ? orig_NSLocaleAutoupdatingCurrentLocale(self, selector) : nil);
+}
+
+static id (*orig_NSLocalePreferredLanguages)(id, SEL) = NULL;
+static id replace_NSLocalePreferredLanguages(id self, SEL selector) {
+  NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+  if (language.length > 0) return [NSArray arrayWithObject:language];
+  return orig_NSLocalePreferredLanguages ? orig_NSLocalePreferredLanguages(self, selector) : @[];
+}
+
+static NSTimeZone *ConfiguredTimeZone(void) {
+  NSString *identifier = [cf_device[@"TimeZone"] isKindOfClass:NSString.class] ? cf_device[@"TimeZone"] : nil;
+  return identifier.length > 0 ? [NSTimeZone timeZoneWithName:identifier] : nil;
+}
+
+static id (*orig_NSTimeZoneDefaultTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneDefaultTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneDefaultTimeZone ? orig_NSTimeZoneDefaultTimeZone(self, selector) : nil);
+}
+
+static id (*orig_NSTimeZoneSystemTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneSystemTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneSystemTimeZone ? orig_NSTimeZoneSystemTimeZone(self, selector) : nil);
+}
+
+static id (*orig_NSTimeZoneLocalTimeZone)(id, SEL) = NULL;
+static id replace_NSTimeZoneLocalTimeZone(id self, SEL selector) {
+  NSTimeZone *zone = ConfiguredTimeZone();
+  return zone ?: (orig_NSTimeZoneLocalTimeZone ? orig_NSTimeZoneLocalTimeZone(self, selector) : nil);
+}
+
+static Boolean (*orig_SCNetworkReachabilityGetFlags)(SCNetworkReachabilityRef, SCNetworkReachabilityFlags *) = NULL;
+static Boolean replace_SCNetworkReachabilityGetFlags(SCNetworkReachabilityRef target,
+                                                      SCNetworkReachabilityFlags *flags) {
+  NSString *scenario = [cf_device[@"Network"] isKindOfClass:NSString.class] ? cf_device[@"Network"] : nil;
+  if (scenario.length > 0 && flags != NULL) {
+    if ([scenario isEqualToString:@"离线测试"]) {
+      *flags = 0;
+      return true;
+    }
+    if ([scenario isEqualToString:@"Wi-Fi"]) {
+      *flags = kSCNetworkReachabilityFlagsReachable;
+      return true;
+    }
+    if ([scenario isEqualToString:@"蜂窝网络"]) {
+      *flags = kSCNetworkReachabilityFlagsReachable | kSCNetworkReachabilityFlagsIsWWAN;
+      return true;
+    }
+  }
+  return orig_SCNetworkReachabilityGetFlags ? orig_SCNetworkReachabilityGetFlags(target, flags) : false;
+}
+
+static void HookLocaleAndNetworkEnvironment(void) {
+  BOOL hasLocale = ConfiguredLocaleIdentifier().length > 0;
+  BOOL hasTimeZone = ConfiguredTimeZone() != nil;
+  Class localeClass = objc_getClass("NSLocale");
+  Class timeZoneClass = objc_getClass("NSTimeZone");
+  BOOL localeInstalled = NO;
+  BOOL timeZoneInstalled = NO;
+  if (hasLocale && localeClass != Nil) {
+    Class meta = object_getClass(localeClass);
+    _HookMessage(meta, "currentLocale", (void *)replace_NSLocaleCurrentLocale, (void **)&orig_NSLocaleCurrentLocale);
+    _HookMessage(meta, "systemLocale", (void *)replace_NSLocaleSystemLocale, (void **)&orig_NSLocaleSystemLocale);
+    _HookMessage(meta, "autoupdatingCurrentLocale", (void *)replace_NSLocaleAutoupdatingCurrentLocale, (void **)&orig_NSLocaleAutoupdatingCurrentLocale);
+    _HookMessage(meta, "preferredLanguages", (void *)replace_NSLocalePreferredLanguages, (void **)&orig_NSLocalePreferredLanguages);
+    localeInstalled = orig_NSLocaleCurrentLocale != NULL && orig_NSLocaleSystemLocale != NULL &&
+                      orig_NSLocaleAutoupdatingCurrentLocale != NULL && orig_NSLocalePreferredLanguages != NULL;
+  }
+  if (hasTimeZone && timeZoneClass != Nil) {
+    Class meta = object_getClass(timeZoneClass);
+    _HookMessage(meta, "defaultTimeZone", (void *)replace_NSTimeZoneDefaultTimeZone, (void **)&orig_NSTimeZoneDefaultTimeZone);
+    _HookMessage(meta, "systemTimeZone", (void *)replace_NSTimeZoneSystemTimeZone, (void **)&orig_NSTimeZoneSystemTimeZone);
+    _HookMessage(meta, "localTimeZone", (void *)replace_NSTimeZoneLocalTimeZone, (void **)&orig_NSTimeZoneLocalTimeZone);
+    timeZoneInstalled = orig_NSTimeZoneDefaultTimeZone != NULL && orig_NSTimeZoneSystemTimeZone != NULL &&
+                        orig_NSTimeZoneLocalTimeZone != NULL;
+  }
+  gModHWLocaleHooksInstalled = localeInstalled && timeZoneInstalled;
+
+  if ([cf_device[@"Network"] isKindOfClass:NSString.class]) {
+    void *systemConfiguration = dlopen("/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration", RTLD_NOW | RTLD_LOCAL);
+    void *symbol = dlsym(RTLD_DEFAULT, "SCNetworkReachabilityGetFlags");
+    if (!symbol && systemConfiguration) symbol = dlsym(systemConfiguration, "SCNetworkReachabilityGetFlags");
+    if (symbol) CallMSHookFunction(symbol, (void *)replace_SCNetworkReachabilityGetFlags,
+                                   (void **)&orig_SCNetworkReachabilityGetFlags);
+    gModHWNetworkHookInstalled = orig_SCNetworkReachabilityGetFlags != NULL;
+  }
+}
+
+static id (*orig_CLLocationManagerLocation)(id, SEL) = NULL;
+static id replace_CLLocationManagerLocation(id self, SEL selector) {
+  if (gModHWLocationConfigured) {
+    CLLocation *location = [[CLLocation alloc] initWithCoordinate:gModHWConfiguredCoordinate
+                                                        altitude:0.0
+                                              horizontalAccuracy:5.0
+                                                verticalAccuracy:-1.0
+                                                       timestamp:[NSDate date]];
+    return [location autorelease];
+  }
+  return orig_CLLocationManagerLocation ? orig_CLLocationManagerLocation(self, selector) : nil;
+}
+
+static CLLocationCoordinate2D (*orig_CLLocationCoordinate)(id, SEL) = NULL;
+static CLLocationCoordinate2D replace_CLLocationCoordinate(id self, SEL selector) {
+  if (gModHWLocationConfigured) return gModHWConfiguredCoordinate;
+  return orig_CLLocationCoordinate ? orig_CLLocationCoordinate(self, selector) : kCLLocationCoordinate2DInvalid;
+}
+
 static void hook_test_device_metrics(void) {
   Class deviceClass = objc_getClass("UIDevice");
   if (deviceClass != Nil && [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class]) {
@@ -1031,12 +1244,29 @@ static void hook_test_device_metrics(void) {
                  (void **)&orig_NSProcessInfoPhysicalMemory);
     gModHWMemoryHookInstalled = (orig_NSProcessInfoPhysicalMemory != NULL);
   }
+  Class locationManagerClass = objc_getClass("CLLocationManager");
+  Class locationClass = objc_getClass("CLLocation");
+  if (gModHWLocationConfigured && locationManagerClass != Nil && locationClass != Nil) {
+    _HookMessage(locationManagerClass, "location", (void *)replace_CLLocationManagerLocation,
+                 (void **)&orig_CLLocationManagerLocation);
+    _HookMessage(locationClass, "coordinate", (void *)replace_CLLocationCoordinate,
+                 (void **)&orig_CLLocationCoordinate);
+    gModHWLocationHookInstalled = (orig_CLLocationManagerLocation != NULL && orig_CLLocationCoordinate != NULL);
+  }
 }
 //////////////////////////////////////////////////////////
 //sysctl
 //////////////////////////////////////////////////////////
 static int (*orig_sysctl)(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) = NULL;
 int replace_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+  if (name != NULL && namelen == 2 && name[0] == CTL_KERN && oldlenp != NULL && newp == NULL) {
+#ifdef KERN_OSVERSION
+    if (name[1] == KERN_OSVERSION && [cf_device[@"BuildVersion"] isKindOfClass:NSString.class]) {
+      NSString *build = cf_device[@"BuildVersion"];
+      return CopyModelValue(build.UTF8String, [build lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1, oldp, oldlenp);
+    }
+#endif
+  }
   if (name != NULL && namelen == 2 && name[0] == CTL_HW &&
       oldlenp != NULL && newp == NULL) {
     if (name[1] == HW_MACHINE && MachineDataLen > 0)
@@ -1052,6 +1282,7 @@ int replace_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, void *
 }
 static void hook_sysctl() {
   CallMSHookFunction((void*)sysctl, (void*)replace_sysctl, (void**)&orig_sysctl);
+  gModHWSysctlInstalled = (orig_sysctl != NULL);
 }
 static int (*orig_uname)(struct utsname *name) = NULL;
 static int replace_uname(struct utsname *name) {
@@ -1152,6 +1383,38 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
   return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
+static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, NSUInteger matchedItemCount) {
+  if (!IsValidKeychainCleanupRequestID(requestID)) return;
+  [gModHWKeychainCleanupStatus release];
+  gModHWKeychainCleanupStatus = [[NSDictionary alloc] initWithObjectsAndKeys:
+      requestID, @"requestID", @(success), @"success", @(matchedItemCount), @"matchedItemCount",
+      [NSDate date], @"completedAt", nil];
+}
+
+static NSUInteger CountKeychainItems(NSDictionary *query, BOOL *success) {
+  NSMutableDictionary *countQuery = [query mutableCopy];
+  countQuery[(__bridge id)kSecReturnAttributes] = @YES;
+  countQuery[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitAll;
+  CFTypeRef matches = NULL;
+  OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)countQuery, &matches);
+  [countQuery release];
+  if (status == errSecItemNotFound) {
+    if (success) *success = YES;
+    return 0;
+  }
+  if (status != errSecSuccess || matches == NULL) {
+    if (matches) CFRelease(matches);
+    if (success) *success = NO;
+    return 0;
+  }
+  NSUInteger count = 0;
+  if (CFGetTypeID(matches) == CFArrayGetTypeID()) count = CFArrayGetCount((CFArrayRef)matches);
+  else count = 1;
+  CFRelease(matches);
+  if (success) *success = YES;
+  return count;
+}
+
 typedef CFTypeRef (*ModHWSecTaskCreateFromSelfFn)(CFAllocatorRef allocator);
 typedef CFTypeRef (*ModHWSecTaskCopyValueForEntitlementFn)(CFTypeRef task, CFStringRef entitlement, CFErrorRef *error);
 
@@ -1192,9 +1455,28 @@ static void ProcessPendingKeychainCleanup(void) {
     NSString *requestPath = [cacheDirectory stringByAppendingPathComponent:@".modhw-keychain-clean.request.plist"];
     NSString *resultPath = [cacheDirectory stringByAppendingPathComponent:@".modhw-keychain-clean.result.plist"];
     struct stat requestStat;
-    if (lstat(requestPath.fileSystemRepresentation, &requestStat) != 0 ||
-        !S_ISREG(requestStat.st_mode) || requestStat.st_uid != getuid() ||
-        (requestStat.st_mode & 0777) != 0600) return;
+    if (lstat(requestPath.fileSystemRepresentation, &requestStat) != 0) {
+      // Recover a result left by an older Hook build that wrote only inside
+      // the protected app container and could not report it to Core.
+      struct stat oldResultStat;
+      if (lstat(resultPath.fileSystemRepresentation, &oldResultStat) == 0 &&
+          S_ISREG(oldResultStat.st_mode) && oldResultStat.st_uid == getuid() &&
+          (oldResultStat.st_mode & 0777) == 0600) {
+        NSDictionary *oldResult = [NSDictionary dictionaryWithContentsOfFile:resultPath];
+        if ([oldResult isKindOfClass:NSDictionary.class] && [oldResult[@"bundleIdentifier"] isEqualToString:bundleID]) {
+          NSString *oldRequestID = oldResult[@"requestID"];
+          if (
+            IsValidKeychainCleanupRequestID(oldRequestID)) {
+            BOOL oldSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
+            NSUInteger oldCount = [oldResult[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? [oldResult[@"matchedItemCount"] unsignedIntegerValue] : 0;
+            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldCount);
+          }
+        }
+      }
+      return;
+    }
+    if (!S_ISREG(requestStat.st_mode) || requestStat.st_uid != getuid() || (requestStat.st_mode & 0777) != 0600) return;
 
     NSDictionary *request = [NSDictionary dictionaryWithContentsOfFile:requestPath];
     if (![request isKindOfClass:NSDictionary.class] ||
@@ -1204,6 +1486,7 @@ static void ProcessPendingKeychainCleanup(void) {
 
     NSMutableArray *itemResults = [NSMutableArray array];
     BOOL overallSuccess = YES;
+    NSUInteger matchedItemCount = 0;
     NSString *applicationIdentifier = nil;
     NSString *failureReason = nil;
 
@@ -1228,12 +1511,17 @@ static void ProcessPendingKeychainCleanup(void) {
           (__bridge id)kSecAttrAccessGroup: applicationIdentifier,
           (__bridge id)kSecAttrSynchronizable: @NO
         };
+        BOOL countSucceeded = NO;
+        NSUInteger classMatchCount = CountKeychainItems(query, &countSucceeded);
         OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-        BOOL okay = status == errSecSuccess || status == errSecItemNotFound;
+        BOOL okay = (status == errSecSuccess || status == errSecItemNotFound) && countSucceeded;
         if (!okay) overallSuccess = NO;
+        if (okay && status == errSecSuccess) matchedItemCount += classMatchCount;
         [itemResults addObject:@{
           @"class": entry[@"name"],
           @"status": @(status),
+          @"matchedBeforeDelete": @(classMatchCount),
+          @"countQuerySucceeded": @(countSucceeded),
           @"success": @(okay)
         }];
       }
@@ -1243,6 +1531,7 @@ static void ProcessPendingKeychainCleanup(void) {
       @"bundleIdentifier": bundleID,
       @"requestID": requestID,
       @"success": @(overallSuccess),
+      @"matchedItemCount": @(matchedItemCount),
       @"applicationIdentifier": applicationIdentifier ?: @"",
       @"scope": @"private application-identifier group; local non-synchronizable items only",
       @"items": itemResults,
@@ -1255,6 +1544,9 @@ static void ProcessPendingKeychainCleanup(void) {
       [[NSFileManager defaultManager] setAttributes:@{NSFilePosixPermissions: @0600}
                                        ofItemAtPath:resultPath error:nil];
       unlink(requestPath.fileSystemRepresentation);
+      // Mirror completion to Core so Root Helper does not need to enumerate
+      // the protected Data/Application directory.
+      StoreKeychainCleanupCompletion(requestID, overallSuccess, matchedItemCount);
       NSLog(@"[mod_hw] Keychain cleanup %@ for %@ (private app-ID group only).",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {
@@ -1279,7 +1571,7 @@ static NSDictionary *RunHookFieldSelfTest(void) {
     NSArray<NSString *> *gestaltFields = @[
       @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
       @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"UniqueDeviceIDData",
-      @"ProductId", @"UniqueChipId", @"ProductType", @"HWModelStr",
+      @"ProductType", @"HWModelStr", @"ProductVersion", @"BuildVersion",
       @"WifiAddressData", @"BluetoothAddressData"
     ];
     for (NSString *key in gestaltFields) {
@@ -1290,13 +1582,30 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         results[testKey] = @"unavailable";
         continue;
       }
-      CFStringRef question = CFStringCreateWithCString(kCFAllocatorDefault, key.UTF8String, kCFStringEncodingUTF8);
-      CFTypeRef actual = question ? copyAnswer(question) : NULL;
-      BOOL matches = actual && CFGetTypeID(actual) == CFGetTypeID((__bridge CFTypeRef)expected) &&
-                     CFEqual(actual, (__bridge CFTypeRef)expected);
-      results[testKey] = HookSelfTestResult(matches);
-      if (actual) CFRelease(actual);
-      if (question) CFRelease(question);
+      BOOL mappedQuestionFound = NO;
+      NSString *fieldResult = @"no-answer";
+      for (int mappingIndex = 0; keyMappingTable[mappingIndex].obfuscatedKey != NULL; ++mappingIndex) {
+        const struct tKeyMapping *mapping = &keyMappingTable[mappingIndex];
+        if (mapping->key == NULL || strcmp(mapping->key, key.UTF8String) != 0) continue;
+        mappedQuestionFound = YES;
+        CFStringRef question = CFStringCreateWithCString(kCFAllocatorDefault, mapping->obfuscatedKey, kCFStringEncodingUTF8);
+        CFTypeRef actual = question ? copyAnswer(question) : NULL;
+        if (actual) {
+          if (CFGetTypeID(actual) != CFGetTypeID((__bridge CFTypeRef)expected)) {
+            fieldResult = @"type-mismatch";
+          } else if (CFEqual(actual, (__bridge CFTypeRef)expected)) {
+            fieldResult = @"pass";
+          } else {
+            fieldResult = @"value-mismatch";
+          }
+          CFRelease(actual);
+        }
+        if (question) CFRelease(question);
+        if ([fieldResult isEqualToString:@"pass"]) break;
+      }
+      // ProductId and UniqueChipId are IOKit properties, not MobileGestalt
+      // questions; only report fields with a known MG mapping here.
+      if (mappedQuestionFound) results[testKey] = fieldResult;
     }
 
     for (NSArray<NSString *> *mapping in @[
@@ -1321,6 +1630,86 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       results[testKey] = HookSelfTestResult([actualString isEqualToString:expected]);
     }
 
+    for (NSArray<NSString *> *mapping in @[
+        @[@"ProductType", @(HW_MACHINE)],
+        @[@"HWModelStr", @(HW_MODEL)]
+    ]) {
+      NSString *field = mapping[0];
+      NSString *expected = [cf_device[field] isKindOfClass:NSString.class] ? cf_device[field] : nil;
+      NSString *testKey = [NSString stringWithFormat:@"sysctl.MIB.%@", field];
+      if (expected.length == 0) { results[testKey] = @"not-configured"; continue; }
+      if (!gModHWSysctlInstalled) { results[testKey] = @"unavailable"; continue; }
+      int mib[2] = {CTL_HW, [mapping[1] intValue]};
+      size_t length = 0;
+      NSString *actual = nil;
+      if (sysctl(mib, 2, NULL, &length, NULL, 0) == 0 && length > 0 && length < 256) {
+        char value[256] = {0};
+        if (sysctl(mib, 2, value, &length, NULL, 0) == 0) actual = [NSString stringWithUTF8String:value];
+      }
+      results[testKey] = HookSelfTestResult([actual isEqualToString:expected]);
+    }
+
+    NSString *buildVersion = [cf_device[@"BuildVersion"] isKindOfClass:NSString.class] ? cf_device[@"BuildVersion"] : nil;
+#ifdef KERN_OSVERSION
+    if (buildVersion.length > 0) {
+      if (!gModHWSysctlInstalled) {
+        results[@"sysctl.MIB.KERN_OSVERSION"] = @"unavailable";
+      } else {
+        int mib[2] = {CTL_KERN, KERN_OSVERSION};
+        size_t length = 0;
+        NSString *actual = nil;
+        if (sysctl(mib, 2, NULL, &length, NULL, 0) == 0 && length > 0 && length < 64) {
+          char value[64] = {0};
+          if (sysctl(mib, 2, value, &length, NULL, 0) == 0) actual = [NSString stringWithUTF8String:value];
+        }
+        results[@"sysctl.MIB.KERN_OSVERSION"] = HookSelfTestResult([actual isEqualToString:buildVersion]);
+      }
+    } else {
+      results[@"sysctl.MIB.KERN_OSVERSION"] = @"not-configured";
+    }
+#endif
+
+    NSString *productVersion = [cf_device[@"ProductVersion"] isKindOfClass:NSString.class] ? cf_device[@"ProductVersion"] : nil;
+    if (productVersion.length > 0) {
+      Class deviceClass = objc_getClass("UIDevice");
+      id device = deviceClass ? ((id (*)(id, SEL))objc_msgSend)(deviceClass, sel_registerName("currentDevice")) : nil;
+      NSString *actual = device ? ((id (*)(id, SEL))objc_msgSend)(device, sel_registerName("systemVersion")) : nil;
+      results[@"API.UIDevice.systemVersion"] = !gModHWOSVersionHooksInstalled ? @"unavailable" : HookSelfTestResult([actual isEqualToString:productVersion]);
+
+      Class processInfoClass = objc_getClass("NSProcessInfo");
+      id processInfo = processInfoClass ? ((id (*)(id, SEL))objc_msgSend)(processInfoClass, sel_registerName("processInfo")) : nil;
+      NSOperatingSystemVersion (*sendOSVersion)(id, SEL) = (NSOperatingSystemVersion (*)(id, SEL))objc_msgSend;
+      NSOperatingSystemVersion actualVersion = processInfo ? sendOSVersion(processInfo, sel_registerName("operatingSystemVersion")) : (NSOperatingSystemVersion){0, 0, 0};
+      NSArray<NSString *> *versionParts = [productVersion componentsSeparatedByString:@"."];
+      NSInteger expectedMajor = versionParts.count > 0 ? versionParts[0].integerValue : 0;
+      NSInteger expectedMinor = versionParts.count > 1 ? versionParts[1].integerValue : 0;
+      NSInteger expectedPatch = versionParts.count > 2 ? versionParts[2].integerValue : 0;
+      BOOL versionMatches = actualVersion.majorVersion == expectedMajor && actualVersion.minorVersion == expectedMinor && actualVersion.patchVersion == expectedPatch;
+      results[@"API.NSProcessInfo.operatingSystemVersion"] = !gModHWOSVersionHooksInstalled ? @"unavailable" : HookSelfTestResult(versionMatches);
+    } else {
+      results[@"API.UIDevice.systemVersion"] = @"not-configured";
+      results[@"API.NSProcessInfo.operatingSystemVersion"] = @"not-configured";
+    }
+
+    for (NSArray<NSString *> *mapping in @[
+        @[@"ProductVersion", @"kern.osproductversion"],
+        @[@"BuildVersion", @"kern.osversion"]
+    ]) {
+      NSString *field = mapping[0], *sysctlName = mapping[1];
+      NSString *expected = [cf_device[field] isKindOfClass:NSString.class] ? cf_device[field] : nil;
+      NSString *testKey = [NSString stringWithFormat:@"sysctl.%@", sysctlName];
+      if (expected.length == 0) { results[testKey] = @"not-configured"; continue; }
+      if (!gModHWSysctlByNameInstalled) { results[testKey] = @"unavailable"; continue; }
+      size_t length = 0;
+      NSString *actual = nil;
+      if (sysctlbyname(sysctlName.UTF8String, NULL, &length, NULL, 0) == 0 && length > 0 && length <= 64) {
+        char value[64] = {0};
+        if (sysctlbyname(sysctlName.UTF8String, value, &length, NULL, 0) == 0)
+          actual = [NSString stringWithUTF8String:value];
+      }
+      results[testKey] = HookSelfTestResult([actual isEqualToString:expected]);
+    }
+
     NSNumber *batteryPercent = [cf_device[@"BatteryPercent"] isKindOfClass:NSNumber.class] ? cf_device[@"BatteryPercent"] : nil;
     if (batteryPercent) {
       Class deviceClass = objc_getClass("UIDevice");
@@ -1333,6 +1722,8 @@ static NSDictionary *RunHookFieldSelfTest(void) {
         float expected = batteryPercent.floatValue / 100.0f;
         results[@"API.UIDevice.batteryLevel"] = HookSelfTestResult(fabsf(actual - expected) < 0.0001f);
       }
+    } else {
+      results[@"API.UIDevice.batteryLevel"] = @"not-configured";
     }
 
     if (gModHWConfiguredMemoryBytes > 0) {
@@ -1357,18 +1748,52 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       int byMibResult = sysctl(mib, 2, &byMib, &length, NULL, 0);
       results[@"sysctl.HW_MEMSIZE"] = HookSelfTestResult(byMibResult == 0 && byMib == gModHWConfiguredMemoryBytes);
 #endif
+    } else {
+      results[@"API.NSProcessInfo.physicalMemory"] = @"not-configured";
+      results[@"sysctl.hw.memsize"] = @"not-configured";
+#ifdef HW_MEMSIZE
+      results[@"sysctl.HW_MEMSIZE"] = @"not-configured";
+#endif
+    }
+
+    NSNumber *latitude = [cf_device[@"Latitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Latitude"] : nil;
+    NSNumber *longitude = [cf_device[@"Longitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Longitude"] : nil;
+    if (latitude && longitude) {
+      Class locationManagerClass = objc_getClass("CLLocationManager");
+      Class locationClass = objc_getClass("CLLocation");
+      if (!gModHWLocationHookInstalled || locationManagerClass == Nil || locationClass == Nil) {
+        results[@"API.CLLocationManager.location"] = @"unavailable";
+        results[@"API.CLLocation.coordinate"] = @"unavailable";
+      } else {
+        gModHWConfiguredCoordinate = CLLocationCoordinate2DMake(latitude.doubleValue, longitude.doubleValue);
+        id manager = [[locationManagerClass alloc] init];
+        CLLocation *actualLocation = ((id (*)(id, SEL))objc_msgSend)(manager, sel_registerName("location"));
+        results[@"API.CLLocationManager.location"] = HookSelfTestResult(actualLocation != nil);
+        if (actualLocation) {
+          CLLocationCoordinate2D actual = ((CLLocationCoordinate2D (*)(id, SEL))objc_msgSend)(actualLocation, sel_registerName("coordinate"));
+          BOOL matches = fabs(actual.latitude - latitude.doubleValue) < 0.000001 &&
+                         fabs(actual.longitude - longitude.doubleValue) < 0.000001;
+          results[@"API.CLLocation.coordinate"] = HookSelfTestResult(matches);
+        } else {
+          results[@"API.CLLocation.coordinate"] = @"fail";
+        }
+        [manager release];
+      }
+    } else {
+      results[@"API.CLLocationManager.location"] = @"not-configured";
+      results[@"API.CLLocation.coordinate"] = @"not-configured";
     }
 
     NSString *phone = [cf_device[@"PhoneNumber"] isKindOfClass:NSString.class] ? cf_device[@"PhoneNumber"] : nil;
     if (phone.length > 0) {
-      void *telephony = dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_LAZY | RTLD_LOCAL);
-      typedef CFStringRef (*CopyPhoneNumberFunction)(void);
-      CopyPhoneNumberFunction copyPhone = (CopyPhoneNumberFunction)dlsym(RTLD_DEFAULT, "_CTSettingCopyMyPhoneNumber");
-      if (!copyPhone && telephony) copyPhone = (CopyPhoneNumberFunction)dlsym(telephony, "_CTSettingCopyMyPhoneNumber");
-      if (!copyPhone) {
+      InstallPhoneNumberHook();
+      if (!gModHWPhoneNumberHookInstalled || !gModHWPhoneNumberEntryPoint) {
         results[@"CoreTelephony.PhoneNumber"] = @"unavailable";
       } else {
-        CFStringRef actual = copyPhone();
+        // Call the resolved CoreTelephony entry point after hook installation.
+        // This checks the same interface the target app calls, rather than
+        // treating a configured profile value as proof that the hook worked.
+        CFStringRef actual = gModHWPhoneNumberEntryPoint();
         results[@"CoreTelephony.PhoneNumber"] = HookSelfTestResult(actual &&
             CFGetTypeID(actual) == CFStringGetTypeID() && CFEqual(actual, (__bridge CFStringRef)phone));
         if (actual) CFRelease(actual);
@@ -1390,6 +1815,74 @@ static NSDictionary *RunHookFieldSelfTest(void) {
       id actual = device ? sendObjectMessage(device, NSSelectorFromString(@"identifierForVendor")) : nil;
       results[@"API.IDFV"] = actual ? HookSelfTestResult([[actual UUIDString] caseInsensitiveCompare:idfv] == NSOrderedSame) : @"unavailable";
     }
+
+    NSString *language = [cf_device[@"Language"] isKindOfClass:NSString.class] ? cf_device[@"Language"] : nil;
+    NSString *region = [cf_device[@"Region"] isKindOfClass:NSString.class] ? cf_device[@"Region"] : nil;
+    if (language.length > 0 && region.length > 0 && gModHWLocaleHooksInstalled) {
+      NSLocale *actualLocale = [NSLocale currentLocale];
+      NSString *languagePart = [[language componentsSeparatedByString:@"-"] firstObject];
+      NSArray *languageComponents = [language componentsSeparatedByString:@"-"];
+      NSString *scriptPart = languageComponents.count > 1 ? languageComponents[1] : nil;
+      BOOL localeMatches = actualLocale != nil &&
+          [[actualLocale objectForKey:NSLocaleLanguageCode] caseInsensitiveCompare:languagePart] == NSOrderedSame &&
+          [[actualLocale objectForKey:NSLocaleCountryCode] caseInsensitiveCompare:region] == NSOrderedSame;
+      if (scriptPart.length > 0)
+        localeMatches = localeMatches && [[actualLocale objectForKey:NSLocaleScriptCode] caseInsensitiveCompare:scriptPart] == NSOrderedSame;
+      results[@"API.NSLocale.currentLocale"] = HookSelfTestResult(localeMatches);
+      NSArray<NSString *> *languages = [NSLocale preferredLanguages];
+      results[@"API.NSLocale.preferredLanguages"] = HookSelfTestResult(languages.count > 0 && [languages[0] caseInsensitiveCompare:language] == NSOrderedSame);
+    } else if (language.length > 0 && region.length > 0) {
+      results[@"API.NSLocale.currentLocale"] = @"unavailable";
+      results[@"API.NSLocale.preferredLanguages"] = @"unavailable";
+    } else {
+      results[@"API.NSLocale.currentLocale"] = @"not-configured";
+      results[@"API.NSLocale.preferredLanguages"] = @"not-configured";
+    }
+
+    NSString *timeZoneIdentifier = [cf_device[@"TimeZone"] isKindOfClass:NSString.class] ? cf_device[@"TimeZone"] : nil;
+    if (timeZoneIdentifier.length > 0) {
+      NSTimeZone *defaultZone = [NSTimeZone defaultTimeZone];
+      NSTimeZone *systemZone = [NSTimeZone systemTimeZone];
+      NSTimeZone *localZone = [NSTimeZone localTimeZone];
+      results[@"API.NSTimeZone.defaultTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [defaultZone.name isEqualToString:timeZoneIdentifier]);
+      results[@"API.NSTimeZone.systemTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [systemZone.name isEqualToString:timeZoneIdentifier]);
+      results[@"API.NSTimeZone.localTimeZone"] = HookSelfTestResult(gModHWLocaleHooksInstalled && [localZone.name isEqualToString:timeZoneIdentifier]);
+      if (!gModHWLocaleHooksInstalled) {
+        results[@"API.NSTimeZone.defaultTimeZone"] = @"unavailable";
+        results[@"API.NSTimeZone.systemTimeZone"] = @"unavailable";
+        results[@"API.NSTimeZone.localTimeZone"] = @"unavailable";
+      }
+    } else {
+      results[@"API.NSTimeZone.defaultTimeZone"] = @"not-configured";
+      results[@"API.NSTimeZone.systemTimeZone"] = @"not-configured";
+      results[@"API.NSTimeZone.localTimeZone"] = @"not-configured";
+    }
+
+    NSString *networkScenario = [cf_device[@"Network"] isKindOfClass:NSString.class] ? cf_device[@"Network"] : nil;
+    if (networkScenario.length > 0) {
+      if (!gModHWNetworkHookInstalled || !orig_SCNetworkReachabilityGetFlags) {
+        results[@"API.SCNetworkReachability.flags"] = @"unavailable";
+      } else if ([networkScenario isEqualToString:@"弱网测试"]) {
+        results[@"API.SCNetworkReachability.flags"] = @"partial";
+      } else {
+        SCNetworkReachabilityRef reachability = SCNetworkReachabilityCreateWithName(kCFAllocatorDefault, "example.com");
+        SCNetworkReachabilityFlags flags = 0;
+        Boolean queried = reachability && SCNetworkReachabilityGetFlags(reachability, &flags);
+        BOOL matches = NO;
+        if ([networkScenario isEqualToString:@"Wi-Fi"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) != 0 &&
+                    (flags & kSCNetworkReachabilityFlagsIsWWAN) == 0;
+        else if ([networkScenario isEqualToString:@"蜂窝网络"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) != 0 &&
+                    (flags & kSCNetworkReachabilityFlagsIsWWAN) != 0;
+        else if ([networkScenario isEqualToString:@"离线测试"])
+          matches = queried && (flags & kSCNetworkReachabilityFlagsReachable) == 0;
+        results[@"API.SCNetworkReachability.flags"] = HookSelfTestResult(matches);
+        if (reachability) CFRelease(reachability);
+      }
+    } else {
+      results[@"API.SCNetworkReachability.flags"] = @"not-configured";
+    }
   }
   return [results copy];
 }
@@ -1404,13 +1897,23 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
     return;
   }
   dlopen("/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony", RTLD_NOW);
+  dlopen("/System/Library/Frameworks/CoreLocation.framework/CoreLocation", RTLD_NOW);
   NSNumber *memoryGB = [cf_device[@"MemoryGB"] isKindOfClass:NSNumber.class] ? cf_device[@"MemoryGB"] : nil;
   if (memoryGB.integerValue >= 2 && memoryGB.integerValue <= 16 && (memoryGB.integerValue % 2) == 0)
     gModHWConfiguredMemoryBytes = (uint64_t)memoryGB.unsignedLongLongValue * 1024ULL * 1024ULL * 1024ULL;
+  NSNumber *latitude = [cf_device[@"Latitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Latitude"] : nil;
+  NSNumber *longitude = [cf_device[@"Longitude"] isKindOfClass:NSNumber.class] ? cf_device[@"Longitude"] : nil;
+  if (latitude && longitude && isfinite(latitude.doubleValue) && isfinite(longitude.doubleValue) &&
+      fabs(latitude.doubleValue) <= 90.0 && fabs(longitude.doubleValue) <= 180.0) {
+    gModHWConfiguredCoordinate = CLLocationCoordinate2DMake(latitude.doubleValue, longitude.doubleValue);
+    gModHWLocationConfigured = YES;
+  }
   initGlobalSysCtl();
   MobileGestaltHooker();
   hook_sysctlbyname();
+  hook_operating_system_version_apis();
   hook_sysctl();
+  HookLocaleAndNetworkEnvironment();
   hook_test_device_metrics();
   hook_uname();
   CTMobileEquipmentInfo_setIMEI();
@@ -1432,6 +1935,47 @@ HOOK_CORE_TELEPHONY(CFStringRef, _CTSettingCopyMyPhoneNumber) {
       ? cf_device[@"PhoneNumber"] : nil;
   if (phoneNumber.length > 0) return CFStringCreateCopy(kCFAllocatorDefault, (__bridge CFStringRef)phoneNumber);
   return __CTSettingCopyMyPhoneNumber ? __CTSettingCopyMyPhoneNumber() : NULL;
+}
+
+static void InstallPhoneNumberHook(void) {
+  static BOOL attempted = NO;
+  if (attempted) return;
+  attempted = YES;
+
+  const char *libraryPath = "/System/Library/Frameworks/CoreTelephony.framework/CoreTelephony";
+  void *library = dlopen(libraryPath, RTLD_LAZY | RTLD_LOCAL);
+  MSImageRef image = CallMSGetImageByName(libraryPath);
+  const char *symbolNames[] = {
+    "__CTSettingCopyMyPhoneNumber",
+    "_CTSettingCopyMyPhoneNumber",
+    "CTSettingCopyMyPhoneNumber",
+    NULL
+  };
+  void *symbol = NULL;
+  for (NSUInteger i = 0; symbolNames[i] != NULL && symbol == NULL; i++) {
+    symbol = CallMSFindSymbol(image, symbolNames[i]);
+    if (symbol == NULL) symbol = CallMSFindSymbol(NULL, symbolNames[i]);
+    if (symbol == NULL && library != NULL) symbol = dlsym(library, symbolNames[i]);
+  }
+
+  if (symbol == NULL) {
+    NSLog(@"[mod_hw] CoreTelephony phone-number entry point is not exported in this OS build.");
+    return;
+  }
+
+  gModHWPhoneNumberEntryPoint = (CopyPhoneNumberFunction)MGSymbolCallable(symbol);
+  // The constructor-based HOOK_FUNCTION may already have installed this hook.
+  // If its dlsym lookup missed the symbol, retry with Substrate's image lookup.
+  if (__CTSettingCopyMyPhoneNumber == NULL) {
+    CallMSHookFunction(MGSymbolCallable(symbol), (void *)$_CTSettingCopyMyPhoneNumber,
+                       (void **)&__CTSettingCopyMyPhoneNumber);
+  }
+  gModHWPhoneNumberHookInstalled = (__CTSettingCopyMyPhoneNumber != NULL);
+  if (!gModHWPhoneNumberHookInstalled) {
+    NSLog(@"[mod_hw] CoreTelephony phone-number hook could not be installed.");
+  } else {
+    NSLog(@"[mod_hw] CoreTelephony phone-number hook installed; target API can be verified.");
+  }
 }
 
 HOOK_CORE_TELEPHONY(CFStringRef, _CTSIMSupportGetSIMStatus) {
@@ -1490,37 +2034,3 @@ HOOK_CORE_TELEPHONY(CFStringRef, _CTSIMSupportGetSIMTrayStatus) {
 //   *Imei = CFStringCreateWithCString(0, IMEI, kCFStringEncodingMacRoman);
 //   return Data;
 // }
-
-
-
-
-// %hook UIDevice
-
-// - (NSString *)systemVersion {
-//     return @"15.4.1";
-// }
-
-// %end
-
-// %hook NSProcessInfo
-
-// - (NSOperatingSystemVersion)operatingSystemVersion {
-//     NSOperatingSystemVersion version;
-//     version.majorVersion = 15;
-//     version.minorVersion = 4;
-//     version.patchVersion = 1;
-//     return version;
-// }
-
-// %end
-
-// %hookf(int, sysctlbyname, const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
-//     if (strcmp(name, "kern.osversion") == 0) {
-//         if (oldp)
-//             strcpy((char *)oldp, IOS_BUILD);
-//         *oldlenp = strlen(IOS_BUILD);
-//     }
-//     return %orig(name, oldp, oldlenp, newp, newlen);
-// }
-
-// %end

@@ -1,28 +1,27 @@
 #!/var/jb/bin/sh
-# Clear one installed app's local data container after making a verified backup.
-# Keychain, App Groups, shared containers and server-side data are not touched.
+# Clear a single installed app's private data container directly.
+# No app-data backup or rollback is performed. Keychain cleanup is queued
+# separately and must never undo a completed container clear.
 set -eu
+
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
 APP_ROOT='/var/mobile/Containers/Data/Application'
 BUNDLE_ROOT='/var/containers/Bundle/Application'
-BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
-SNAPSHOT_ROOT="$BACKUP_ROOT/cleanup-snapshots"
 
 fail() { echo "清理中止：$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail '请以 root 权限运行。'
 [ "$#" -eq 2 ] && [ "$2" = '--confirm' ] || {
   echo '用法：mod-hw-app-clean <bundle.identifier> --confirm' >&2
-  echo '此操作会清空指定 App 的整个本地数据容器；执行前自动备份。' >&2
+  echo '此操作会直接清空指定 App 的整个本地数据容器，不创建备份或回滚快照。' >&2
   exit 2
 }
 BUNDLE_ID="$1"
 case "$BUNDLE_ID" in ''|*[!A-Za-z0-9._-]*|.*|*..*|*.) fail 'Bundle ID 格式无效。' ;; esac
 command -v killall >/dev/null 2>&1 || fail '缺少系统 killall，无法确认 App 已退出。'
-[ -x "$BIN_DIR/mod-hw-app-backup" ] || fail '缺少 mod-hw-app-backup。'
-[ -x "$BIN_DIR/mod-hw-app-backup-verify" ] || fail '缺少 mod-hw-app-backup-verify。'
 
+# Resolve exactly one installed app and require it to be closed before deletion.
 APP_MATCH=''
 APP_COUNT=0
 for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
@@ -40,6 +39,7 @@ else
   [ "$KILLALL_STATUS" -eq 1 ] || fail '无法可靠确认 App 进程状态。'
 fi
 
+# Match by the system container registration metadata, never by a guessed path.
 MATCH=''
 COUNT=0
 for META in "$APP_ROOT"/*/.com.apple.mobile_container_manager.metadata.plist; do
@@ -50,98 +50,43 @@ done
 [ "$COUNT" -eq 1 ] || fail "目标数据容器匹配数量为 $COUNT，不是唯一值。"
 [ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标数据容器路径不安全。'
 
-# Create and verify an archive before changing anything.
-BACKUP_OUTPUT="$("$BIN_DIR/mod-hw-app-backup" "$BUNDLE_ID")" || fail '自动备份失败；未清理数据。'
-ARCHIVE_PATH="$(printf '%s\n' "$BACKUP_OUTPUT" | sed -n 's/^应用数据容器备份完成：//p' | tail -n 1)"
-[ -n "$ARCHIVE_PATH" ] || fail '无法从备份工具结果中定位归档；未清理数据。'
-ARCHIVE_NAME="$(basename "$ARCHIVE_PATH")"
-"$BIN_DIR/mod-hw-app-backup-verify" "$ARCHIVE_NAME" >/dev/null || fail '自动备份校验失败；未清理数据。'
-
-[ -d "$BACKUP_ROOT" ] && [ ! -L "$BACKUP_ROOT" ] || fail '备份目录不存在或不安全。'
-[ "$(/usr/bin/stat -f '%u' "$BACKUP_ROOT" 2>/dev/null || echo invalid)" = 0 ] || fail '备份目录必须由 root 拥有。'
-chown root:mobile "$BACKUP_ROOT"
-chmod 0750 "$BACKUP_ROOT"
-DETAIL_LIST="$(mktemp "$BACKUP_ROOT/.cleanup-archive-list.XXXXXX")" || fail '无法创建归档检查临时文件。'
-SNAPSHOT_READY=0
-DESTRUCTIVE_STARTED=0
-SUCCESS=0
-SNAPSHOT=''
-cleanup_on_exit() {
-  STATUS=$?
-  trap - EXIT HUP INT TERM
-  [ -n "$DETAIL_LIST" ] && rm -f "$DETAIL_LIST"
-  if [ "$DESTRUCTIVE_STARTED" -eq 1 ] && [ "$SNAPSHOT_READY" -eq 1 ] && [ "$SUCCESS" -ne 1 ]; then
-    echo '检测到清理未正常完成，正在从清理前快照自动回滚……' >&2
-    if [ -d "$MATCH" ] && [ ! -L "$MATCH" ] &&
-       find "$MATCH" -mindepth 1 -maxdepth 1 -exec rm -rf {} + &&
-       cp -Rp "$SNAPSHOT/." "$MATCH/" &&
-       diff -qr "$SNAPSHOT" "$MATCH" >/dev/null; then
-      ROLLBACK_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null || true)"
-      if [ "$ROLLBACK_ID" = "$BUNDLE_ID" ]; then
-        echo "自动回滚成功；快照保留：$SNAPSHOT" >&2
-      else
-        echo "自动回滚后的容器元数据校验失败；请保留快照：$SNAPSHOT" >&2
-        STATUS=1
-      fi
-    else
-      echo "自动回滚失败；请保留快照并人工恢复：$SNAPSHOT" >&2
-      STATUS=1
-    fi
-  fi
-  exit "$STATUS"
-}
-trap 'cleanup_on_exit' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
-if ! tar -tvzf "$ARCHIVE_PATH" > "$DETAIL_LIST"; then
-  fail '无法读取备份归档目录；已中止清理。'
-fi
-if ! awk 'substr($0,1,1) != "-" && substr($0,1,1) != "d" { bad=1 } END { exit bad }' "$DETAIL_LIST"; then
-  fail '备份包含符号链接或特殊文件，当前还原工具无法安全处理；已中止清理。'
-fi
-rm -f "$DETAIL_LIST"
-DETAIL_LIST=''
-
-STAMP="$(date '+%Y%m%d-%H%M%S')"
-if [ -L "$SNAPSHOT_ROOT" ]; then fail '清理快照目录不能是符号链接。'; fi
-mkdir -p "$SNAPSHOT_ROOT"
-[ -d "$SNAPSHOT_ROOT" ] && [ ! -L "$SNAPSHOT_ROOT" ] || fail '清理快照目录不安全。'
-[ "$(/usr/bin/stat -f '%u' "$SNAPSHOT_ROOT" 2>/dev/null || echo invalid)" = 0 ] || fail '清理快照目录必须由 root 拥有。'
-chmod 0700 "$SNAPSHOT_ROOT"
-SNAPSHOT="$SNAPSHOT_ROOT/$BUNDLE_ID.$STAMP.pid-$$"
-mkdir "$SNAPSHOT" || fail '无法创建唯一的清理前快照目录。'
-chmod 0700 "$SNAPSHOT"
-cp -Rp "$MATCH/." "$SNAPSHOT/" || fail '清理前快照创建失败；未清理数据。'
-SNAPSHOT_READY=1
-
-# Keep the MCM metadata marker so iOS retains the current container registration.
-DESTRUCTIVE_STARTED=1
+# Preserve only Apple's container registration marker so iOS keeps the app
+# installation/container mapping. Everything else under this private container
+# is deleted; no failure below may restore old account/cache data.
 find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -exec rm -rf {} + ||
-  fail '清理过程中发生错误；已触发自动回滚。'
+  fail '删除目标容器内容时发生文件系统错误；请检查执行结果并重试。'
 CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null || true)"
-[ "$CURRENT_ID" = "$BUNDLE_ID" ] || fail '容器元数据校验失败；已触发自动回滚。'
-REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" || fail '清理结果目录检查失败；已触发自动回滚。'
-[ -z "$REMAINING" ] || fail '清理后仍有未删除项目；已触发自动回滚。'
+[ "$CURRENT_ID" = "$BUNDLE_ID" ] || fail '容器元数据校验失败。'
+REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" || fail '清理结果目录检查失败。'
+[ -z "$REMAINING" ] || fail '清理后仍有未删除项目。'
 
-# Queue Keychain cleanup for execution inside the target app process. This is
-# deliberately limited to the app's private application-identifier access group;
-# shared groups and iCloud-synchronizable items are excluded.
-CACHE_DIR="$MATCH/Library/Caches"
-mkdir -p "$CACHE_DIR" || fail '无法创建目标 App 的 Keychain 清理任务目录；已触发自动回滚。'
-[ -d "$MATCH/Library" ] && [ ! -L "$MATCH/Library" ] || fail 'Library 目录不安全；已触发自动回滚。'
-[ -d "$CACHE_DIR" ] && [ ! -L "$CACHE_DIR" ] || fail 'Caches 目录不安全；已触发自动回滚。'
-chown mobile:mobile "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录权限；已触发自动回滚。'
-chmod 0700 "$MATCH/Library" "$CACHE_DIR" || fail '无法设置 Keychain 清理任务目录模式；已触发自动回滚。'
-REQUEST_ID="$(/usr/bin/od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-[ "${#REQUEST_ID}" -eq 32 ] || fail '无法生成 Keychain 清理任务编号；已触发自动回滚。'
-REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
-RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"
-REQUEST_TMP="$REQUEST_PATH.tmp.$REQUEST_ID"
-rm -f "$REQUEST_PATH" "$RESULT_PATH" "$REQUEST_TMP"
-umask 077
-cat > "$REQUEST_TMP" <<EOF
+echo "App 本地数据容器清理完成：$BUNDLE_ID"
+
+# Keychain is handled independently by the target process on its next launch.
+# Queueing/status-index problems are reported, but must not roll back or mark
+# the already completed filesystem clear as failed.
+KEYCHAIN_STATUS='未排队'
+REQUEST_ID=''
+OD="$JBROOT/usr/bin/od"
+TR="$JBROOT/usr/bin/tr"
+STATUS_DIR='/var/mobile/Library/Preferences/com.modhw.ios.hook-status'
+STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"
+if [ ! -x "$OD" ]; then OD="$(command -v od || true)"; fi
+if [ ! -x "$TR" ]; then TR="$(command -v tr || true)"; fi
+if [ -x "$OD" ] && [ -x "$TR" ] && mkdir -p "$MATCH/Library/Caches" &&
+   [ -d "$MATCH/Library" ] && [ ! -L "$MATCH/Library" ]; then
+  CACHE_DIR="$MATCH/Library/Caches"
+  if mkdir -p "$CACHE_DIR" && [ ! -L "$CACHE_DIR" ] &&
+     chown mobile:mobile "$MATCH/Library" "$CACHE_DIR" &&
+     chmod 0700 "$MATCH/Library" "$CACHE_DIR"; then
+    REQUEST_ID="$("$OD" -An -N16 -tx1 /dev/urandom 2>/dev/null | "$TR" -d ' \n' || true)"
+    REQUEST_PATH="$CACHE_DIR/.modhw-keychain-clean.request.plist"
+    RESULT_PATH="$CACHE_DIR/.modhw-keychain-clean.result.plist"
+    REQUEST_TMP="$REQUEST_PATH.tmp.$$"
+    if [ "${#REQUEST_ID}" -eq 32 ]; then
+      rm -f "$REQUEST_PATH" "$RESULT_PATH" "$REQUEST_TMP"
+      umask 077
+      if cat > "$REQUEST_TMP" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -149,14 +94,61 @@ cat > "$REQUEST_TMP" <<EOF
 <key>requestID</key><string>$REQUEST_ID</string>
 </dict></plist>
 EOF
-chown mobile:mobile "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务所有者；已触发自动回滚。'
-chmod 0600 "$REQUEST_TMP" || fail '无法设置 Keychain 清理任务权限；已触发自动回滚。'
-mv "$REQUEST_TMP" "$REQUEST_PATH" || fail '无法发布 Keychain 清理任务；已触发自动回滚。'
+      then
+        if chown mobile:mobile "$REQUEST_TMP" && chmod 0600 "$REQUEST_TMP" && mv "$REQUEST_TMP" "$REQUEST_PATH"; then
+          STATUS_TMP="$STATUS_PATH.tmp.$REQUEST_ID"
+          # Remove any old completed record before publishing this request.
+          # If writing the new status fails, the checker must report no status,
+          # never mistake a previous cleanup's success for this request.
+          STATUS_READY=1
+          if [ -e "$STATUS_PATH" ] || [ -L "$STATUS_PATH" ]; then
+            if [ -f "$STATUS_PATH" ] && [ ! -L "$STATUS_PATH" ]; then
+              rm -f "$STATUS_PATH" || STATUS_READY=0
+            else
+              STATUS_READY=0
+            fi
+          fi
+          if [ "$STATUS_READY" -eq 1 ] && mkdir -p "$STATUS_DIR" && [ ! -L "$STATUS_DIR" ] &&
+             chown mobile:mobile "$STATUS_DIR" && chmod 0700 "$STATUS_DIR" &&
+             cat > "$STATUS_TMP" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>bundleIdentifier</key><string>$BUNDLE_ID</string>
+<key>requestID</key><string>$REQUEST_ID</string>
+<key>state</key><string>pending</string>
+</dict></plist>
+EOF
+          then
+            if chown mobile:mobile "$STATUS_TMP" && chmod 0600 "$STATUS_TMP" && mv "$STATUS_TMP" "$STATUS_PATH"; then
+              KEYCHAIN_STATUS='已排队；目标 App 下次启动时执行'
+            else
+              rm -f "$STATUS_TMP"
+              KEYCHAIN_STATUS='状态索引写入失败；本地数据已清理，Keychain 未确认排队'
+            fi
+          else
+            rm -f "$STATUS_TMP"
+            KEYCHAIN_STATUS='状态目录不可用；本地数据已清理，Keychain 已排队但结果状态不可见'
+          fi
+        else
+          rm -f "$REQUEST_TMP"
+          KEYCHAIN_STATUS='任务文件写入失败；本地数据已清理，Keychain 未排队'
+        fi
+      else
+        rm -f "$REQUEST_TMP"
+        KEYCHAIN_STATUS='任务文件创建失败；本地数据已清理，Keychain 未排队'
+      fi
+    else
+      KEYCHAIN_STATUS='随机任务编号生成失败；本地数据已清理，Keychain 未排队'
+    fi
+  else
+    KEYCHAIN_STATUS='Library/Caches 权限设置失败；本地数据已清理，Keychain 未排队'
+  fi
+else
+  KEYCHAIN_STATUS='缺少随机数工具或 Library 目录不安全；本地数据已清理，Keychain 未排队'
+fi
 
-SUCCESS=1
-echo "App 本地数据容器清理完成：$BUNDLE_ID"
-echo "自动备份：$ARCHIVE_NAME"
-echo "回滚快照：$SNAPSHOT"
-echo 'Keychain 清理任务已排队：首次打开目标 App 后执行。'
+echo "Keychain 清理状态：$KEYCHAIN_STATUS"
 echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'
 echo 'App Groups、共享容器、系统数据库、通知/云端记录或服务端数据不在清理范围内。'
+exit 0

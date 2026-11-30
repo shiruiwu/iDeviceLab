@@ -102,14 +102,11 @@ final class ProfileStore: ObservableObject {
         guard var p = selectedProfile else { return }
         p.deviceModel = DeviceProfile.deviceModels.randomElement()!
         p.iosVersion = DeviceProfile.iosVersions.randomElement()!
-        p.language = DeviceProfile.languages.randomElement()!
-        p.region = DeviceProfile.regions.randomElement()!
-        let zone = [("Asia/Shanghai", 31.2304, 121.4737), ("Asia/Tokyo", 35.6762, 139.6503),
-                    ("America/New_York", 40.7128, -74.0060), ("Europe/London", 51.5072, -0.1276),
-                    ("Asia/Seoul", 37.5665, 126.9780)].randomElement()!
-        p.timeZone = zone.0
-        p.latitude = zone.1 + Double.random(in: -0.08...0.08)
-        p.longitude = zone.2 + Double.random(in: -0.08...0.08)
+        p.language = "zh-Hans"
+        p.region = "CN"
+        p.timeZone = "Asia/Shanghai"
+        p.latitude = 31.2304
+        p.longitude = 121.4737
         p.network = DeviceProfile.networkTypes.randomElement()!
         p.batteryPercent = Int.random(in: 1...100)
         p.memoryGB = [2, 4, 6, 8, 12, 16].randomElement()!
@@ -224,11 +221,10 @@ final class ProfileStore: ObservableObject {
         var seen = Set<UUID>()
         return input.map { original in
             var item = original
-            if item.deviceModel != "iPhone 12", item.productType == "iPhone13,2", item.hwModelStr == "D53gAP",
-               let hardware = DeviceProfile.hardwareByModel[item.deviceModel] {
-                item.productType = hardware.product
-                item.hwModelStr = hardware.board
-            }
+            item.language = "zh-Hans"
+            item.region = "CN"
+            item.timeZone = "Asia/Shanghai"
+            if !DeviceProfile.networkTypes.contains(item.network) { item.network = "Wi-Fi" }
             if !seen.insert(item.id).inserted { item.id = UUID(); seen.insert(item.id) }
             item.latitude = min(90, max(-90, item.latitude))
             item.longitude = min(180, max(-180, item.longitude))

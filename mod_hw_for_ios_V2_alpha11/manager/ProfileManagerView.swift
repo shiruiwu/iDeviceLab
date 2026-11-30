@@ -1,6 +1,14 @@
 import SwiftUI
-import UniformTypeIdentifiers
 import UIKit
+
+private struct IPLocationEstimate: Decodable {
+    let success: Bool?
+    let latitude: Double?
+    let longitude: Double?
+    let city: String?
+    let region: String?
+    let country: String?
+}
 
 struct ProfileManagerView: View {
     var availableApps: [ProfileAppOption] = []
@@ -8,9 +16,8 @@ struct ProfileManagerView: View {
     var isLoadingApps = false
     var onRefreshApps: (() -> Void)? = nil
     var onOperation: ((String, Bool, String) -> Void)? = nil
+    var onOpenCleanup: (() -> Void)? = nil
     @EnvironmentObject private var store: ProfileStore
-    @State private var showingImporter = false
-    @State private var exportURL: URL?
     @State private var alertMessage: String?
     @State private var newAppName = ""
     @State private var newAppBundleID = ""
@@ -20,6 +27,8 @@ struct ProfileManagerView: View {
     @State private var hookStatusLoading: Set<String> = []
     @State private var hookRuntimeStatus: [String: String] = [:]
     @State private var showingDeviceEditor = false
+    @State private var isLookingUpIPLocation = false
+    @State private var ipLocationMessage: String?
 
     var body: some View {
         NavigationView {
@@ -33,19 +42,6 @@ struct ProfileManagerView: View {
                 }
             }
             .navigationBarHidden(true)
-            .fileImporter(isPresented: $showingImporter, allowedContentTypes: [.json]) { result in
-                do {
-                    let url = try result.get()
-                    let granted = url.startAccessingSecurityScopedResource()
-                    defer { if granted { url.stopAccessingSecurityScopedResource() } }
-                    let data = try Data(contentsOf: url)
-                    try store.importData(data)
-                    exportURL = nil
-                    alertMessage = "配置导入成功"
-                } catch {
-                    alertMessage = "导入失败：\(error.localizedDescription)"
-                }
-            }
             .alert("iDevice Lab", isPresented: Binding(
                 get: { alertMessage != nil },
                 set: { if !$0 { alertMessage = nil } }
@@ -84,12 +80,27 @@ struct ProfileManagerView: View {
                     Button {
                         showingDeviceEditor = true
                     } label: {
-                        Label("编辑设备参数与 Hook 标识", systemImage: "slider.horizontal.3")
+                        Label("编辑设备参数", systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(.borderedProminent)
+                    Button {
+                        onOpenCleanup?()
+                    } label: {
+                        HStack {
+                            Label("清理中心", systemImage: "sparkles")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("指定应用本地数据")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
+                    }
+                    .buttonStyle(.bordered)
                     Text("\(profile.deviceModel) · iOS \(profile.iosVersion) · \(DeviceProfile.regionDisplay(profile.region))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -187,7 +198,6 @@ struct ProfileManagerView: View {
             testValuesSection(profile: profile)
             hookConfigurationSection(profile: profile)
             randomizationSection
-            backupSection
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -206,6 +216,11 @@ struct ProfileManagerView: View {
                 Text("设备参数与 Hook 测试标识").font(.caption).opacity(0.85)
             }
             Spacer()
+            Button { onOpenCleanup?() } label: {
+                Image(systemName: "sparkles").font(.headline).padding(11)
+                    .background(Color.white.opacity(0.20)).clipShape(Circle()).foregroundColor(.white)
+            }
+            .accessibilityLabel("清理中心")
             Button { store.addProfile() } label: {
                 Image(systemName: "plus").font(.headline).padding(10)
                     .background(.white.opacity(0.18), in: Circle())
@@ -225,7 +240,6 @@ struct ProfileManagerView: View {
             testValuesSection(profile: profile)
             hookConfigurationSection(profile: profile)
             randomizationSection
-            backupSection
         }
     }
 
@@ -332,24 +346,6 @@ struct ProfileManagerView: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if let boundProfile = store.profiles.first(where: { $0.id == app.profileID }) {
-                DisclosureGroup("查看绑定的配置") {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("所选机型：\(boundProfile.deviceModel)")
-                        Text("配置中的产品型号：\(boundProfile.productType ?? "未填写")")
-                        Text("测试系统：iOS \(boundProfile.iosVersion)")
-                        Text("语言 / 地区：\(boundProfile.language) / \(boundProfile.region)")
-                        Text("时区：\(boundProfile.timeZone)")
-                        Text("网络场景：\(boundProfile.network)")
-                        Text("Hook 电量目标：\(boundProfile.batteryPercent)%")
-                        Text("Hook 物理内存目标：\(boundProfile.memoryGB) GB")
-                        Text("测试坐标：\(String(format: "%.4f", boundProfile.latitude)), \(String(format: "%.4f", boundProfile.longitude))")
-                        Text("测试 UUID：\(boundProfile.testIdentifier)")
-                        Text("Hook UDID：\(boundProfile.uniqueDeviceID ?? "未填写")")
-                    }
-                    .font(.caption).foregroundColor(.secondary).padding(.vertical, 4)
-                }
-            }
         }
         .padding(.vertical, 4)
     }
@@ -367,9 +363,6 @@ struct ProfileManagerView: View {
             TextField("配置名称", text: binding(\.name, profile: profile))
             Button { store.addProfile() } label: {
                 Label("新增独立配置", systemImage: "plus.circle")
-            }
-            Button { store.duplicateSelected() } label: {
-                Label("复制当前配置", systemImage: "doc.on.doc")
             }
             Button(role: .destructive) { store.deleteSelected() } label: {
                 Label("删除当前配置", systemImage: "trash")
@@ -420,7 +413,7 @@ struct ProfileManagerView: View {
         } header: {
             Text("环境参数")
         } footer: {
-            Text("这些选项只记录测试场景，不会改变 iOS 的真实设备型号、系统版本、网络或定位。")
+            Text("语言、地区、时区和网络场景会按目标 App 进程内可读取的系统接口应用。网络选项只模拟 SCNetworkReachability 状态；弱网选项不会实际限速或丢包，也不会切换手机的 Wi‑Fi/蜂窝网络。经纬度会用于目标进程的 CoreLocation 读取，不改变系统定位设置。")
         }
     }
 
@@ -440,7 +433,7 @@ struct ProfileManagerView: View {
                 randomButton("testIdentifier")
             }
             TextField("测试 UUID", text: binding(\.testIdentifier, profile: profile))
-            Text("应用 Hook 后，目标进程中 UIDevice 电量、NSProcessInfo 物理内存及 hw.memsize 查询会使用这里的值；具体结果可在“检查 Hook”中逐项查看。")
+            Text("应用 Hook 后，目标进程中常见 CoreLocation 坐标读取、UIDevice 电量、NSProcessInfo 物理内存及 hw.memsize 查询会使用这里的值；“检查 Hook”可验证 CLLocationManager.location 和 CLLocation.coordinate。系统定位服务状态及 App 服务器记录不受此配置控制。")
                 .font(.caption).foregroundStyle(.secondary)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
             HStack {
@@ -456,8 +449,51 @@ struct ProfileManagerView: View {
                     .keyboardType(.numbersAndPunctuation).multilineTextAlignment(.trailing)
             }
             Button("随机测试坐标") { store.randomize("location") }
+            Button {
+                Task { await lookupIPLocation(profile: profile) }
+            } label: {
+                Label(isLookingUpIPLocation ? "正在按公网 IP 查询…" : "按手机公网 IP 估算坐标", systemImage: "location.magnifyingglass")
+            }
+            .disabled(isLookingUpIPLocation)
+            if let ipLocationMessage {
+                Text(ipLocationMessage).font(.caption).foregroundStyle(.secondary)
+            }
+            Text("仅在点击上方按钮时，才会向 ipwho.is 查询；该服务会收到手机当前公网出口 IP。结果是网络出口的大致位置，可能与手机实际位置不同，也不能替代 GPS。查询只更新本配置的坐标，不会自动写入 Hook；确认后仍需重新应用配置并重启目标 App。")
+                .font(.caption).foregroundStyle(.secondary)
         } header: {
             Text("测试数值")
+        }
+    }
+
+    @MainActor
+    private func lookupIPLocation(profile: DeviceProfile) async {
+        guard !isLookingUpIPLocation else { return }
+        isLookingUpIPLocation = true
+        ipLocationMessage = nil
+        defer { isLookingUpIPLocation = false }
+
+        do {
+            var request = URLRequest(url: URL(string: "https://ipwho.is/")!, timeoutInterval: 12)
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw URLError(.badServerResponse)
+            }
+            let estimate = try JSONDecoder().decode(IPLocationEstimate.self, from: data)
+            guard estimate.success != false,
+                  let latitude = estimate.latitude, (-90...90).contains(latitude),
+                  let longitude = estimate.longitude, (-180...180).contains(longitude) else {
+                throw URLError(.cannotParseResponse)
+            }
+            binding(\.latitude, profile: profile).wrappedValue = latitude
+            binding(\.longitude, profile: profile).wrappedValue = longitude
+            let place = [estimate.city, estimate.region, estimate.country]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: "，")
+            ipLocationMessage = "已填入 IP 估算坐标：\(String(format: "%.4f", latitude))，\(String(format: "%.4f", longitude))\(place.isEmpty ? "" : "（\(place)）")。需重新应用配置并重启目标 App 才会用于 Hook。"
+        } catch {
+            ipLocationMessage = "IP 坐标查询失败：\(error.localizedDescription)"
         }
     }
 
@@ -526,24 +562,6 @@ struct ProfileManagerView: View {
                 .font(.caption).foregroundColor(.secondary)
         } header: {
             Text("随机生成")
-        }
-    }
-
-    private var backupSection: some View {
-        Section {
-            Button { prepareExport() } label: {
-                Label("生成配置备份 JSON", systemImage: "square.and.arrow.up")
-            }
-            if let exportURL {
-                ShareLink(item: exportURL) {
-                    Label("分享 / 保存 JSON 文件", systemImage: "square.and.arrow.up.on.square")
-                }
-            }
-            Button { showingImporter = true } label: {
-                Label("导入配置 JSON", systemImage: "square.and.arrow.down")
-            }
-        } header: {
-            Text("配置备份")
         }
     }
 
@@ -690,18 +708,4 @@ private var header: some View {
         }
     }
 
-    private func prepareExport() {
-        guard let data = store.exportData() else {
-            alertMessage = "没有可导出的配置"
-            return
-        }
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("iDeviceLab-Profiles-\(Int(Date().timeIntervalSince1970)).json")
-        do {
-            try data.write(to: url, options: .atomic)
-            exportURL = url
-        } catch {
-            alertMessage = "导出失败：\(error.localizedDescription)"
-        }
-    }
 }

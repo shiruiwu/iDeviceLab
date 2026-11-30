@@ -109,7 +109,7 @@ fi
 check 'App-container backup command installed' command -v mod-hw-app-backup
 check 'App-container backup verifier installed' command -v mod-hw-app-backup-verify
 check 'Guarded App-container restore command installed' command -v mod-hw-app-restore
-check 'Backup-first App-container cleanup command installed' command -v mod-hw-app-clean
+check 'Direct destructive App-container cleanup command installed' command -v mod-hw-app-clean
 if [ -S /var/run/com.idevelab.maintenance.sock ]; then
   SOCKET_META="$(/usr/bin/stat -f '%u:%g:%Lp' /var/run/com.idevelab.maintenance.sock 2>/dev/null || echo invalid)"
   MOBILE_GID="$(id -g mobile 2>/dev/null || echo unknown)"

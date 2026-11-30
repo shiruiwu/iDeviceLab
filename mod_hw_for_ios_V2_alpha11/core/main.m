@@ -387,7 +387,11 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"MG.ProductId", @"MG.UniqueChipId", @"MG.ProductType", @"MG.HWModelStr",
         @"MG.WifiAddressData", @"MG.BluetoothAddressData", @"sysctl.hw.machine", @"sysctl.hw.model",
         @"CoreTelephony.PhoneNumber", @"API.IDFA", @"API.IDFV", @"API.UIDevice.batteryLevel",
-        @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE"
+        @"API.NSProcessInfo.physicalMemory", @"sysctl.hw.memsize", @"sysctl.HW_MEMSIZE",
+        @"API.CLLocationManager.location", @"API.CLLocation.coordinate",
+        @"API.NSLocale.currentLocale", @"API.NSLocale.preferredLanguages",
+        @"API.NSTimeZone.defaultTimeZone", @"API.NSTimeZone.systemTimeZone",
+        @"API.NSTimeZone.localTimeZone", @"API.SCNetworkReachability.flags"
     ]];
     if (fieldTestText.length > 4096) return @{ @"ok": @NO, @"error": @"Hook 字段自检报告超出长度限制。" };
     if (fieldTestText.length > 0) {
@@ -396,7 +400,8 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         for (NSString *token in tokens) {
             NSArray<NSString *> *parts = [token componentsSeparatedByString:@":"];
             if (parts.count != 2 || ![allowedFieldTests containsObject:parts[0]] ||
-                ![@[@"pass", @"fail", @"unavailable"] containsObject:parts[1]] || fieldTests[parts[0]])
+            ![@[@"pass", @"fail", @"unavailable", @"not-configured", @"type-mismatch",
+                @"no-answer", @"value-mismatch", @"partial"] containsObject:parts[1]] || fieldTests[parts[0]])
                 return @{ @"ok": @NO, @"error": @"Hook 字段自检项无效。" };
             fieldTests[parts[0]] = parts[1];
         }
@@ -410,6 +415,30 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     if (![timeScanner scanDouble:&timestamp] || !timeScanner.isAtEnd || timestamp <= 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态时间无效。" };
 
+    NSString *keychainToken = HookReportValue(components, @"keychain");
+    NSDictionary *keychainStatus = nil;
+    if (keychainToken.length > 0) {
+        NSArray<NSString *> *keychainParts = [keychainToken componentsSeparatedByString:@"-"];
+        if (keychainParts.count != 3 || keychainParts[0].length != 32 || keychainParts[1].length != 1 ||
+            (![keychainParts[1] isEqualToString:@"0"] && ![keychainParts[1] isEqualToString:@"1"]) ||
+            keychainParts[2].length > 9)
+            return @{ @"ok": @NO, @"error": @"Keychain 清理回报格式无效。" };
+        NSCharacterSet *invalidRequestID = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
+        NSCharacterSet *invalidCount = [NSCharacterSet.decimalDigitCharacterSet invertedSet];
+        if ([keychainParts[0] rangeOfCharacterFromSet:invalidRequestID].location != NSNotFound ||
+            [keychainParts[2] rangeOfCharacterFromSet:invalidCount].location != NSNotFound)
+            return @{ @"ok": @NO, @"error": @"Keychain 清理任务编号无效。" };
+        unsigned long long matchedItemCount = strtoull(keychainParts[2].UTF8String, NULL, 10);
+        keychainStatus = @{
+            @"bundleIdentifier": bundleID,
+            @"requestID": keychainParts[0],
+            @"state": @"completed",
+            @"success": @([keychainParts[1] isEqualToString:@"1"]),
+            @"matchedItemCount": @(matchedItemCount),
+            @"completedAt": [NSDate dateWithTimeIntervalSince1970:timestamp]
+        };
+    }
+
     struct passwd *mobile = getpwnam("mobile");
     if (!mobile) return @{ @"ok": @NO, @"error": @"无法定位 mobile 用户。" };
     NSString *directory = @"/var/mobile/Library/Preferences/com.modhw.ios.hook-status";
@@ -421,10 +450,26 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         directoryStat.st_uid != mobile->pw_uid || chmod(directory.fileSystemRepresentation, 0700) != 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态目录权限检查失败。" };
     NSString *path = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"plist"];
+    NSString *keychainPath = [[directory stringByAppendingPathComponent:bundleID] stringByAppendingPathExtension:@"keychain.plist"];
     struct stat existing;
     if (lstat(path.fileSystemRepresentation, &existing) == 0 &&
         (!S_ISREG(existing.st_mode) || existing.st_uid != mobile->pw_uid))
         return @{ @"ok": @NO, @"error": @"现有 Hook 状态文件类型或所有者不安全。" };
+    struct stat keychainExisting;
+    if (keychainStatus && lstat(keychainPath.fileSystemRepresentation, &keychainExisting) == 0 &&
+        (!S_ISREG(keychainExisting.st_mode) || keychainExisting.st_uid != mobile->pw_uid))
+        return @{ @"ok": @NO, @"error": @"现有 Keychain 状态文件类型或所有者不安全。" };
+    if (keychainStatus) {
+        // A Hook can report a completion from an earlier launch (including a
+        // legacy result). Accept it only when it matches the pending request
+        // written by the most recent explicit cleanup action.
+        NSDictionary *pending = [NSDictionary dictionaryWithContentsOfFile:keychainPath];
+        if (![pending isKindOfClass:NSDictionary.class] ||
+            ![pending[@"state"] isEqualToString:@"pending"] ||
+            ![pending[@"requestID"] isEqualToString:keychainStatus[@"requestID"]]) {
+            keychainStatus = nil;
+        }
+    }
 
     NSDictionary *status = @{
         @"bundleIdentifier": bundleID,
@@ -438,6 +483,10 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         @"processID": @(pid),
         @"timestamp": [NSDate dateWithTimeIntervalSince1970:timestamp]
     };
+    if (keychainStatus && ![keychainStatus writeToFile:keychainPath atomically:YES])
+        return @{ @"ok": @NO, @"error": @"Keychain 清理结果写入共享状态失败。" };
+    if (keychainStatus && chmod(keychainPath.fileSystemRepresentation, 0600) != 0)
+        return @{ @"ok": @NO, @"error": @"Keychain 清理结果权限设置失败。" };
     if (![status writeToFile:path atomically:YES] || chmod(path.fileSystemRepresentation, 0600) != 0)
         return @{ @"ok": @NO, @"error": @"Hook 状态写入失败。" };
     return @{ @"ok": @YES, @"action": @"hook-report", @"bundleIdentifier": bundleID };
@@ -458,7 +507,23 @@ static NSDictionary *ReadSafeModelProfile(NSString *path, BOOL requireRootOwners
         [productType rangeOfCharacterFromSet:invalidProduct].location != NSNotFound ||
         ![modelString isKindOfClass:NSString.class] || modelString.length == 0 || modelString.length > 32 ||
         [modelString rangeOfCharacterFromSet:invalidModel].location != NSNotFound) return nil;
-    return @{ @"ProductType": productType, @"HWModelStr": modelString };
+    // This Core path is also the compatibility fallback when the authenticated
+    // helper socket is unavailable. Return the complete Bundle-ID-scoped profile
+    // so battery, memory and location values are not silently lost.
+    NSSet *allowedKeys = [NSSet setWithArray:@[
+        @"SerialNumber", @"InternationalMobileEquipmentIdentity", @"MobileEquipmentIdentifier",
+        @"WifiAddress", @"BluetoothAddress", @"UniqueDeviceID", @"ProductId", @"UniqueChipId",
+        @"ProductType", @"HWModelStr", @"ProductVersion", @"BuildVersion", @"IDFA", @"IDFV", @"PhoneNumber",
+        @"UniqueDeviceIDData", @"WifiAddressData", @"BluetoothAddressData",
+        @"BatteryPercent", @"MemoryGB", @"Latitude", @"Longitude",
+        @"Language", @"Region", @"TimeZone", @"Network"
+    ]];
+    NSMutableDictionary *safeProfile = [NSMutableDictionary dictionary];
+    for (NSString *key in allowedKeys) {
+        id value = profile[key];
+        if (value) safeProfile[key] = value;
+    }
+    return safeProfile;
 }
 
 static NSDictionary *HookModelConfiguration(NSString *target) {
@@ -522,7 +587,7 @@ static NSDictionary *ProcessRequest(NSString *method, NSString *target, NSString
         return @{@"ok": @NO, @"error": @"method not allowed"};
     }
     if ([path isEqualToString:@"/status"]) {
-        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.16-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
+        return @{@"ok": @YES, @"service": @"iDeviceLab Rootless Core", @"version": @"0.3.21-alpha11", @"port": @(kPort), @"mode": @"sandboxed-app-group-bridge"};
     }
     if ([path isEqualToString:@"/system"]) return SystemSummary();
     if ([path isEqualToString:@"/apps"]) return @{@"ok": @YES, @"apps": InstalledApplications()};
@@ -557,7 +622,7 @@ static void Reply(int fd, NSDictionary *payload, int status) {
 int main(void) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        fprintf(stderr, "[idevelab-core] starting version 0.3.16-alpha11 pid=%d uid=%d\n", getpid(), getuid());
+        fprintf(stderr, "[idevelab-core] starting version 0.3.21-alpha11 pid=%d uid=%d\n", getpid(), getuid());
         fflush(stderr);
         int server = socket(AF_INET, SOCK_STREAM, 0);
         if (server < 0) { fprintf(stderr, "[idevelab-core] socket failed errno=%d (%s)\n", errno, strerror(errno)); return 1; }

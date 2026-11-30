@@ -14,6 +14,7 @@ def check(ok, message):
 makefile = (ROOT / "Makefile").read_text()
 control = (ROOT / "control").read_text()
 manager = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
+profile_models = (ROOT / "manager/DeviceProfileModels.swift").read_text()
 gestalt_source = (ROOT / "src/mobile_gestalt/mobile_gestalt.m").read_text()
 project = (ROOT / "manager/ModHWManager.xcodeproj/project.pbxproj").read_text()
 ipa = (ROOT / "scripts/build-trollstore-ipa.sh").read_text()
@@ -25,9 +26,9 @@ trollstore_entitlements = plistlib.loads(trollstore_entitlements_path.read_bytes
 check(not trollstore_entitlements.get("com.apple.private.security.no-sandbox", False) and
       trollstore_entitlements.get("com.apple.security.application-groups") == ["group.com.idevelab.manager"],
       "Production TrollStore Manager retains the standard sandbox and carries the Core-shared App Group entitlement")
-check("mod_hw_manager_trollstore_build24.ipa" in ipa and "CURRENT_PROJECT_VERSION=24" in ipa and
+check("mod_hw_manager_trollstore_build29.ipa" in ipa and "CURRENT_PROJECT_VERSION=29" in ipa and
       "Sandboxed.entitlements" in ipa and "com.apple.security.application-groups" in ipa and "group.com.idevelab.manager" in ipa,
-      "Production TrollStore IPA Build24 keeps the standard sandbox and App Group required by Core authentication")
+      "Production TrollStore IPA Build29 keeps the standard sandbox and App Group required by Core authentication")
 check("PRODUCT_BUNDLE_IDENTIFIER=com.modhw.manager.sandboxed" in sandboxed_ipa and
       "CURRENT_PROJECT_VERSION=19" in sandboxed_ipa and
       'assert not e.get("com.apple.private.security.no-sandbox"' in sandboxed_ipa and
@@ -162,10 +163,30 @@ check("HookerForMGCopyMultipleAnswers();" in gestalt_source and
 check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist" in gestalt_source and
       '"/hook-report?' in gestalt_source and "gModHWMGCopyMultipleAnswersInstalled" in gestalt_source and
       "FetchHookModelFromCore" in gestalt_source and 'GET /hook-model?bundleID=%@' in gestalt_source and
+      "return profile;" in gestalt_source and
       "FetchHookProfileFromHelper" in gestalt_source and '"hook-profile"' in gestalt_source and
       "PrepareHookProfile" in gestalt_source and
       "RunHookFieldSelfTest" in gestalt_source and "CFEqual(actual" in gestalt_source and
+      "hook_operating_system_version_apis" in gestalt_source and
+      "replace_UIDeviceSystemVersion" in gestalt_source and
+      "replace_NSProcessInfoOperatingSystemVersion" in gestalt_source and
+      "API.UIDevice.systemVersion" in gestalt_source and
+      "API.NSProcessInfo.operatingSystemVersion" in gestalt_source and
+      "kern.osproductversion" in gestalt_source and "kern.osversion" in gestalt_source and
       "replace_UIDeviceBatteryLevel" in gestalt_source and "replace_NSProcessInfoPhysicalMemory" in gestalt_source and
+      "replace_CLLocationManagerLocation" in gestalt_source and "replace_CLLocationCoordinate" in gestalt_source and
+      "API.CLLocationManager.location" in gestalt_source and "API.CLLocation.coordinate" in gestalt_source and
+      "HookLocaleAndNetworkEnvironment" in gestalt_source and "replace_NSLocaleCurrentLocale" in gestalt_source and
+      "replace_NSLocalePreferredLanguages" in gestalt_source and "replace_NSTimeZoneDefaultTimeZone" in gestalt_source and
+      "replace_NSTimeZoneSystemTimeZone" in gestalt_source and "replace_NSTimeZoneLocalTimeZone" in gestalt_source and
+      "replace_SCNetworkReachabilityGetFlags" in gestalt_source and
+      "API.NSLocale.currentLocale" in gestalt_source and "API.NSTimeZone.defaultTimeZone" in gestalt_source and
+      "API.SCNetworkReachability.flags" in gestalt_source and
+      'results[@"API.UIDevice.batteryLevel"] = @"not-configured"' in gestalt_source and
+      'results[@"API.CLLocation.coordinate"] = @"not-configured"' in gestalt_source and
+      all(f'values["{field}"]' in profile_models for field in ("Language", "Region", "TimeZone", "Network")) and
+      all(f'@"{field}"' in helper_text for field in ("Language", "Region", "TimeZone", "Network")) and
+      "mapping->obfuscatedKey" in gestalt_source and 'fieldResult = @"type-mismatch"' in gestalt_source and
       "hw.memsize" in gestalt_source and "sysctl.HW_MEMSIZE" in gestalt_source and
       "API.UIDevice.batteryLevel" in gestalt_source and "API.NSProcessInfo.physicalMemory" in gestalt_source and
       "gModHWFieldTests" in gestalt_source and
@@ -173,11 +194,19 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "gModHWMGCopyAnswerInstalled" in gestalt_source and "gModHWConfigLoaded" in gestalt_source and
       "StoreHookRuntimeReport" in (ROOT / "core/main.m").read_text() and
       "HookModelConfiguration" in (ROOT / "core/main.m").read_text() and
+      "return safeProfile;" in (ROOT / "core/main.m").read_text() and
+      "not-configured" in (ROOT / "core/main.m").read_text() and
+      "当前 Hook 未收到该字段" in helper_text and
       "ApplicationBundleIdentifierForPID" in helper_text and "PeerIsMobile(fd, &peer)" in helper_text and
       "HookProfileForBundleIdentifier" in helper_text and "@\"PhoneNumber\"" in helper_text and
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
+      "ApplicationBundleIdentifierForPID((pid_t)recordedPID.intValue)" in helper_text and
+      "历史启动记录" in helper_text and
+      '"ProductVersion"' in gestalt_source and '"BuildVersion"' in gestalt_source and
       "com.modhw.ios.hook-status" in helper_text and "HookRuntimeStatus" in helper_text,
       "Hook retrieves its validated per-app profile through an authenticated helper and reports runtime state")
+check('@AppStorage("maintenanceBundleID")' in manager and "last selected target across manager launches" in manager,
+      "Manager persists the selected app target between launches")
 for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup-config.sh", "cleanup-app-container.sh",
                     "diagnose-config.sh", "diagnose-keychain-access.sh", "maintenance-dispatch.sh",
                     "restore-app-container.sh", "restore-config.sh", "selftest-device.sh", "verify-app-container-backup.sh"):
@@ -185,12 +214,20 @@ for script_name in ("acceptance-iphone12.sh", "backup-app-container.sh", "backup
     check(script_text.startswith("#!/bin/sh") or script_text.startswith("#!/var/jb/bin/sh"),
           f"{script_name} uses an available iOS shell interpreter")
 check("-fno-objc-arc" in makefile, "Manual-reference-counted build flag retained")
-check("CURRENT_PROJECT_VERSION = 24;" in project, "Manager project build number is 24")
+check("CURRENT_PROJECT_VERSION = 29;" in project, "Manager project build number is 29")
 check("改机管理" in manager and "分应用改机" in manager and "availableApps: installedApps" in manager,
       "Focused Manager starts in device modification and binds app settings to the installed app catalog")
 profile_view = (ROOT / "manager/ProfileManagerView.swift").read_text()
 profile_store = (ROOT / "manager/ProfileStore.swift").read_text()
-profile_models = (ROOT / "manager/DeviceProfileModels.swift").read_text()
+check('Label("清理中心", systemImage: "sparkles")' in profile_view and
+      "onOpenCleanup?()" in profile_view and "showingCleanupModule" in manager and
+      'Label("权限助手尚未配对", systemImage: "exclamationmark.triangle.fill")' in manager and
+      'Button(maintenanceRunning ? "正在配对…" : "配对 / 更新权限助手")' in manager and
+      "本地数据按整个 App 容器清理，不支持逐项勾选" in manager and
+      'cleanupScopeRow("App 安装记录", result: "保留"' in manager and
+      'cleanupScopeRow("iOS 容器注册信息", result: "保留"' in manager and
+      'cleanupScopeRow("系统权限及运行服务", result: "保留"' in manager,
+      "Manager exposes direct scoped cleanup and states preserved iOS records and services")
 app_entry = (ROOT / "manager/ModHWManager/ModHWManagerApp.swift").read_text()
 check("ZIPFoundation" in project and "weichsel/ZIPFoundation.git" in project and "0.9.20" in project,
       "IPA editor ZIP archive dependency is pinned to the iOS 12+ compatible ZIPFoundation 0.9.20 package")
@@ -203,6 +240,7 @@ check("hookConfiguration" in profile_models and "UniqueDeviceID" in profile_mode
       "BluetoothAddress" in profile_models and "IDFA" in profile_models and "IDFV" in profile_models and
       "PhoneNumber" in profile_models and "phoneNumber" in profile_view and
       'values["BatteryPercent"]' in profile_models and 'values["MemoryGB"]' in profile_models and
+      'values["Latitude"]' in profile_models and 'values["Longitude"]' in profile_models and
       "randomizeHookIdentifiers" in profile_store,
       "Persistent profiles include Hook identifiers and configurable CoreTelephony phone number")
 helper_source = (ROOT / "core/maintenance_helper.m").read_text()
@@ -218,9 +256,9 @@ check("apply-profile" in profile_view and "apply-global-profile" in profile_view
 check("ProfileManagerView(" in manager and "availableApps:" in manager and "ProfileAppOption" in profile_models and "availableApps" in profile_view and "ProfileStore()" in app_entry and
       ".environmentObject(profileStore)" in app_entry and
       "应用选择与配置绑定" in profile_view and "全部参数一键随机" in profile_view and
-      "配置备份" in profile_view and "struct DeviceProfile" in profile_models and
-      "func importData" in profile_store,
-      "Original profile manager, persistent profile store, app bindings, and JSON import/export are integrated")
+      "配置备份" not in profile_view and "导入配置 JSON" not in profile_view and
+      "struct DeviceProfile" in profile_models and "func importData" in profile_store,
+      "Profile manager preserves profile storage and app bindings without import/export controls")
 check("\\\\(" not in profile_view,
       "Original profile manager interpolates profile names and app launch results correctly")
 check('case "$ACTION" in' in (ROOT / "scripts/maintenance-dispatch.sh").read_text() and
@@ -234,7 +272,7 @@ check("mod-hw-maintenance" in package_builder and "maintenance-dispatch.sh" in p
       "Rootless utility DEB packages the fixed-command terminal fallback dispatcher")
 check('acceptance-iphone12' in manager and "运行 iPhone 12 / iOS 16.2 最终验收" in manager,
       "Manager exposes the final read-only iPhone 12 acceptance gate")
-for script_name in ("backup-app-container.sh", "cleanup-app-container.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
+for script_name in ("backup-app-container.sh", "restore-app-container.sh", "selftest-device.sh", "acceptance-iphone12.sh"):
     script_text = (ROOT / "scripts" / script_name).read_text()
     check("/usr/bin/stat -f" in script_text and "stat -f" in script_text,
           f"{script_name} explicitly uses the iOS BSD stat binary despite the Core GNU-first PATH")
@@ -335,7 +373,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.16~alpha11\'' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.21~alpha11\'' in unified_builder and 'Version: 2.0.21~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -391,7 +429,7 @@ if core_source.is_file():
           "Alpha11 Core reports only filenames and plist validity for installed per-app profiles")
 
 
-    check('@"version": @"0.3.16-alpha11"' in core and 'version 0.3.16-alpha11 pid=' in core,
+    check('@"version": @"0.3.21-alpha11"' in core and 'version 0.3.21-alpha11 pid=' in core,
           "Alpha11 Core status reports its own version")
     check('validHash' in core and 'invalidIdentity' in core and
           'HasSecureBackupMetadata' in core and
@@ -445,7 +483,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.13~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.21~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -475,8 +513,8 @@ if app_backup.is_file():
           "App-container backup selects one bundle ID, archives data, and records SHA-256")
     check("Keychain" in src and "App Groups" in src,
           "App-container backup documents excluded system-managed stores")
-    check('[ ! -L "$BACKUP_ROOT" ]' in src and 'BACKUP_OWNER="$(/usr/bin/stat -f' in src and
-          'chown root:mobile "$BACKUP_ROOT"' in src and 'chmod 0750 "$BACKUP_ROOT"' in src and
+    check('[ -L "$DIR" ]' in src and 'OWNER="$(/usr/bin/stat -f' in src and
+          'chown "0:$MOBILE_GID" "$DIR"' in src and 'chmod 0750 "$DIR"' in src and
           'chmod 0640 "$TMP"' in src and 'chmod 0640 "$MANIFEST_TMP"' in src,
           "App-container backup keeps root-only writes while granting the mobile Core read-only inventory access")
     check('MANIFEST_TMP="$MANIFEST.tmp.$$"' in src and 'mv "$MANIFEST_TMP" "$MANIFEST"' in src and 'COMMITTED=1' in src,
@@ -508,25 +546,40 @@ if hook_filter.is_file():
 
 if app_cleanup.is_file():
     src = app_cleanup.read_text()
-    check("mod-hw-app-backup" in src and "mod-hw-app-backup-verify" in src and "cleanup-snapshots" in src and "--confirm" in src and "tar -tvzf" in src,
-          "App cleanup creates and verifies a backup and rollback snapshot before clearing data")
+    check("No app-data backup or rollback is performed" in src and "--confirm" in src and
+          "mod-hw-app-backup" not in src and "cleanup-snapshots" not in src and "tar -tvzf" not in src,
+          "App cleanup is explicitly destructive and does not depend on backup or rollback")
     check('if killall -0 "$EXECUTABLE"' in src and '[ "$KILLALL_STATUS" -eq 1 ]' in src,
           "App cleanup distinguishes a stopped process from a system killall execution error")
-    check('tar -tvzf "$ARCHIVE_PATH" > "$DETAIL_LIST"' in src and "END { exit bad }" in src,
-          "App cleanup propagates archive-listing failures instead of masking them in a pipeline")
-    check('mktemp "$BACKUP_ROOT/.cleanup-archive-list.XXXXXX"' in src and "cleanup_on_exit()" in src,
-          "App cleanup uses a unique temporary archive listing and a centralized exit handler")
-    check("trap 'exit 130' INT" in src and "trap 'exit 143' TERM" in src and
-          "DESTRUCTIVE_STARTED=1" in src and "SNAPSHOT_READY=1" in src and
-          "cp -Rp \"$SNAPSHOT/.\" \"$MATCH/\"" in src,
-          "App cleanup automatically restores its verified pre-clean snapshot after interruption or failure")
-    check('[ ! -L "$SNAPSHOT_ROOT" ]' in src and 'stat -f \'%u\' "$SNAPSHOT_ROOT"' in src and
-          'chmod 0700 "$SNAPSHOT_ROOT"' in src,
-          "App cleanup rejects symlinked or non-root-owned snapshot storage")
+    check('find "$MATCH" -mindepth 1 -maxdepth 1 ! -name' in src and
+          'rm -rf {} +' in src and 'REMAINING=' in src and "清理后仍有未删除项目" in src,
+          "App cleanup directly removes container contents and verifies the result")
+    check('STATUS_READY=1' in src and 'rm -f "$STATUS_PATH"' in src and
+          '<key>requestID</key><string>$REQUEST_ID</string>' in src and
+          '<key>state</key><string>pending</string>' in src,
+          "App cleanup removes stale Keychain status before queuing a uniquely identified request")
     check("Keychain" in src and "App Groups" in src,
           "App cleanup documents Keychain and App Groups as excluded")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
+    check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in src and
+          '<key>state</key><string>pending</string>' in src and 'chmod 0600 "$STATUS_TMP"' in src,
+          "App cleanup publishes a mobile-readable pending Keychain status record")
+
+helper_source = (ROOT / "core/maintenance_helper.m").read_text()
+core_source = (ROOT / "core/main.m").read_text()
+hook_source = (ROOT / "src/mobile_gestalt/mobile_gestalt.m").read_text()
+check('stringByAppendingPathExtension:@"keychain.plist"' in helper_source and
+      "Read the mobile-owned status mirror" in helper_source and
+      "当前没有共享状态记录" in helper_source and "FindUniqueAppContainer(bundleID, &containerDiagnostic)" not in helper_source[helper_source.find("static NSDictionary *KeychainCleanupStatus"):helper_source.find("static BOOL ApplyHookProfile")],
+      "Keychain status checks read the shared status record without enumerating app containers")
+check('HookReportValue(components, @"keychain")' in core_source and
+      'keychainStatus writeToFile:keychainPath atomically:YES' in core_source and
+      'pending[@"state"] isEqualToString:@"pending"' in core_source and
+      'pending[@"requestID"] isEqualToString:keychainStatus[@"requestID"]' in core_source and
+      '&keychain=%@' in hook_source and 'StoreKeychainCleanupCompletion(requestID, overallSuccess,' in hook_source and
+      'Recover a result left by an older Hook build' in hook_source,
+      "Existing Hook status reports carry current and recoverable legacy Keychain cleanup results to Core")
 if app_restore.is_file():
     src = app_restore.read_text()
     check('chown root:mobile "$BACKUP_ROOT"' in src and 'chmod 0750 "$BACKUP_ROOT"' in src,

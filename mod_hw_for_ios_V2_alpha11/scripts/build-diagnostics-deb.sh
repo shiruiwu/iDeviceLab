@@ -11,7 +11,7 @@ Package: com.modhw.ios.diagnostics
 Name: mod_hw_for_ios V2 Config Tools
 Version: 2.0.0~final6
 Architecture: iphoneos-arm64
-Description: Rootless config diagnostics, config backup/restore, and backup, guarded restore, and backup-first app-container cleanup tools.
+Description: Rootless config diagnostics, config backup/restore, app-container backup and restore tools, and direct destructive app-container cleanup.
 Maintainer: mod_hw_for_ios contributors
 Depends: coreutils
 Section: Utilities

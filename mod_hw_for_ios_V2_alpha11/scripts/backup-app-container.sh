@@ -4,7 +4,9 @@
 set -eu
 
 APP_ROOT='/var/mobile/Containers/Data/Application'
-BACKUP_ROOT='/var/mobile/Library/Application Support/mod_hw_for_ios/app-container-backups'
+SUPPORT_ROOT='/var/mobile/Library/Application Support'
+BACKUP_PARENT="$SUPPORT_ROOT/mod_hw_for_ios"
+BACKUP_ROOT="$BACKUP_PARENT/app-container-backups"
 
 if [ "$(id -u)" -ne 0 ]; then
   echo '请以 root 权限运行。' >&2
@@ -18,7 +20,7 @@ BUNDLE_ID="$1"
 case "$BUNDLE_ID" in
   ''|*[!A-Za-z0-9._-]*|.*|*..*|*.) echo 'Bundle ID 格式无效。' >&2; exit 2 ;;
 esac
-if [ ! -d "$APP_ROOT" ]; then
+if [ ! -d "$APP_ROOT" ] || [ -L "$APP_ROOT" ]; then
   echo "未找到应用容器目录：$APP_ROOT" >&2
   exit 3
 fi
@@ -46,18 +48,46 @@ if [ ! -r "$MATCH" ] || [ ! -x "$MATCH" ] || [ -L "$MATCH" ]; then
   exit 6
 fi
 
-mkdir -p "$BACKUP_ROOT"
-[ -d "$BACKUP_ROOT" ] && [ ! -L "$BACKUP_ROOT" ] || {
-  echo '备份目录不是安全的普通目录。' >&2
+MOBILE_UID="$(id -u mobile 2>/dev/null || echo invalid)"
+MOBILE_GID="$(id -g mobile 2>/dev/null || echo invalid)"
+[ "$MOBILE_UID" != invalid ] && [ "$MOBILE_GID" != invalid ] || {
+  echo '无法定位 mobile 账户；未创建备份。' >&2
   exit 7
 }
-BACKUP_OWNER="$(/usr/bin/stat -f '%u' "$BACKUP_ROOT" 2>/dev/null || echo invalid)"
-[ "$BACKUP_OWNER" = 0 ] || {
-  echo '备份目录必须由 root 拥有。' >&2
-  exit 7
+for PARENT in /var/mobile /var/mobile/Library "$SUPPORT_ROOT"; do
+  [ -d "$PARENT" ] && [ ! -L "$PARENT" ] || {
+    echo "备份路径父目录不存在或不安全：$PARENT" >&2
+    exit 7
+  }
+done
+ensure_backup_directory() {
+  DIR="$1"
+  if [ -L "$DIR" ]; then
+    echo "备份路径不能是符号链接：$DIR" >&2
+    return 1
+  fi
+  if [ -e "$DIR" ]; then
+    [ -d "$DIR" ] || { echo "备份路径不是目录：$DIR" >&2; return 1; }
+    OWNER="$(/usr/bin/stat -f '%u' "$DIR" 2>/dev/null || echo invalid)"
+    [ "$OWNER" = 0 ] || [ "$OWNER" = "$MOBILE_UID" ] || {
+      echo "备份目录所有者不受信任：$DIR" >&2
+      return 1
+    }
+  else
+    mkdir "$DIR" || { echo "无法创建备份目录：$DIR" >&2; return 1; }
+  fi
+  chown "0:$MOBILE_GID" "$DIR" && chmod 0750 "$DIR" || {
+    echo "无法设置备份目录权限：$DIR" >&2
+    return 1
+  }
+  META="$(/usr/bin/stat -f '%u:%g:%Lp' "$DIR" 2>/dev/null || echo invalid)"
+  [ "$META" = "0:$MOBILE_GID:750" ] || {
+    echo "备份目录权限回读校验失败：$DIR" >&2
+    return 1
+  }
 }
-chown root:mobile "$BACKUP_ROOT"
-chmod 0750 "$BACKUP_ROOT"
+ensure_backup_directory "$BACKUP_PARENT" || exit 7
+ensure_backup_directory "$BACKUP_ROOT" || exit 7
 STAMP="$(date '+%Y%m%d-%H%M%S')"
 CONTAINER_ID="$(basename "$MATCH")"
 BASE="$BACKUP_ROOT/$BUNDLE_ID.$STAMP.$CONTAINER_ID"
