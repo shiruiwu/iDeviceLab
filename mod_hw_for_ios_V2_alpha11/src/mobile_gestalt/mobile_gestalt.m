@@ -1556,11 +1556,16 @@ static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInte
     NSString *metadataPath = [safePath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
     struct stat metadataStat;
     NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
+    id registeredIdentifierValue = metadata[@"MCMMetadataIdentifier"];
+    NSString *registeredIdentifier = [registeredIdentifierValue isKindOfClass:NSString.class]
+        ? registeredIdentifierValue : @"<缺失或类型异常>";
     if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 || !S_ISREG(metadataStat.st_mode) ||
-        S_ISLNK(metadataStat.st_mode) || ![metadata[@"MCMMetadataIdentifier"] isEqualToString:group]) {
+        S_ISLNK(metadataStat.st_mode) || ![registeredIdentifierValue isKindOfClass:NSString.class] ||
+        ![registeredIdentifier isEqualToString:group]) {
       success = NO; remainingGroups++;
       if (failureReason && !*failureReason)
-        *failureReason = [NSString stringWithFormat:@"App Group %@ 的容器注册标识与签名声明不符。", group];
+        *failureReason = [NSString stringWithFormat:@"App Group %@ 容器 MCMMetadataIdentifier 为 %@，与签名声明不符。",
+                          group, [registeredIdentifier substringToIndex:MIN(registeredIdentifier.length, 180)]];
       continue;
     }
     NSArray<NSString *> *children = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
