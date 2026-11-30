@@ -17,12 +17,24 @@ chmod 0755 "$PKG/var/jb/usr/bin/mod-hw-maintenance-helper" "$PKG/var/jb/usr/bin/
 # code signature. Unsigned Mach-O files can be present in a DEB yet fail exec.
 for binary in \
   "$PKG/var/jb/usr/libexec/idevelab-core" \
-  "$PKG/var/jb/usr/bin/mod-hw-maintenance-helper" \
   "$PKG/var/jb/usr/bin/mod-hw-manager-pair"; do
   ldid -S "$binary"
   ldid -e "$binary" >/dev/null
   file "$binary" | grep -q "Mach-O" || { echo "签名后文件不是 Mach-O：$binary" >&2; exit 4; }
 done
+HELPER_BINARY="$PKG/var/jb/usr/bin/mod-hw-maintenance-helper"
+ldid -S"$ROOT/core/maintenance-helper.entitlements.plist" "$HELPER_BINARY"
+HELPER_ENTITLEMENTS="$(ldid -e "$HELPER_BINARY")"
+printf '%s\n' "$HELPER_ENTITLEMENTS" | grep -Fq 'com.apple.private.MobileContainerManager.allowed' || {
+  echo "Maintenance Helper is missing the MobileContainerManager entitlement." >&2; exit 4;
+}
+printf '%s\n' "$HELPER_ENTITLEMENTS" | grep -Fq 'com.apple.private.security.storage.AppDataContainers' || {
+  echo "Maintenance Helper is missing scoped AppDataContainers access." >&2; exit 4;
+}
+if printf '%s\n' "$HELPER_ENTITLEMENTS" | grep -Eq 'no-sandbox|platform-application'; then
+  echo "Maintenance Helper has an unexpected broad entitlement." >&2; exit 4
+fi
+file "$HELPER_BINARY" | grep -q "Mach-O" || { echo "签名后文件不是 Mach-O：$HELPER_BINARY" >&2; exit 4; }
 install -m 0644 "$ROOT/core/layout/Library/LaunchDaemons/com.idevelab.core.alpha11.plist" "$PKG/var/jb/Library/LaunchDaemons/com.idevelab.core.alpha11.plist"
 install -m 0644 "$ROOT/core/layout/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist" "$PKG/var/jb/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist"
 install -m 0755 "$ROOT/core/layout/DEBIAN/postinst" "$PKG/DEBIAN/postinst"
