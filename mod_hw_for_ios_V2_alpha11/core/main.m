@@ -427,17 +427,30 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     NSDictionary *keychainStatus = nil;
     if (keychainToken.length > 0) {
         NSArray<NSString *> *keychainParts = [keychainToken componentsSeparatedByString:@"-"];
-        if ((keychainParts.count != 3 && keychainParts.count != 4) || keychainParts[0].length != 32 || keychainParts[1].length != 1 ||
+        if ((keychainParts.count != 3 && keychainParts.count != 4 && keychainParts.count != 7 && keychainParts.count != 8) || keychainParts[0].length != 32 || keychainParts[1].length != 1 ||
             (![keychainParts[1] isEqualToString:@"0"] && ![keychainParts[1] isEqualToString:@"1"]) ||
-            keychainParts[2].length > 9 || (keychainParts.count == 4 && keychainParts[3].length > 9))
+            (keychainParts.count == 8 && (![keychainParts[2] isEqualToString:@"0"] && ![keychainParts[2] isEqualToString:@"1"])) ||
+            (keychainParts.count != 8 && keychainParts[2].length > 9) ||
+            ((keychainParts.count == 4 || keychainParts.count == 7) && keychainParts[3].length > 9) ||
+            (keychainParts.count == 8 && (keychainParts[3].length > 9 || keychainParts[4].length > 9)) ||
+            ((keychainParts.count == 7 || keychainParts.count == 8) && (![keychainParts[keychainParts.count == 8 ? 5 : 4] isEqualToString:@"0"] &&
+                                                                       ![keychainParts[keychainParts.count == 8 ? 5 : 4] isEqualToString:@"1"])) ||
+            (keychainParts.count == 7 && (keychainParts[5].length > 9 || keychainParts[6].length > 9)) ||
+            (keychainParts.count == 8 && (keychainParts[6].length > 9 || keychainParts[7].length > 9)))
             return @{ @"ok": @NO, @"error": @"Keychain 清理回报格式无效。" };
         NSCharacterSet *invalidRequestID = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
         NSCharacterSet *invalidCount = [NSCharacterSet.decimalDigitCharacterSet invertedSet];
         if ([keychainParts[0] rangeOfCharacterFromSet:invalidRequestID].location != NSNotFound ||
-            [keychainParts[2] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
-            (keychainParts.count == 4 && [keychainParts[3] rangeOfCharacterFromSet:invalidCount].location != NSNotFound))
+            (keychainParts.count != 8 && [keychainParts[2] rangeOfCharacterFromSet:invalidCount].location != NSNotFound) ||
+            ((keychainParts.count == 4 || keychainParts.count == 7) && [keychainParts[3] rangeOfCharacterFromSet:invalidCount].location != NSNotFound) ||
+            (keychainParts.count == 7 && ([keychainParts[5] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
+                                           [keychainParts[6] rangeOfCharacterFromSet:invalidCount].location != NSNotFound)) ||
+            (keychainParts.count == 8 && ([keychainParts[3] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
+                                           [keychainParts[4] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
+                                           [keychainParts[6] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
+                                           [keychainParts[7] rangeOfCharacterFromSet:invalidCount].location != NSNotFound)))
             return @{ @"ok": @NO, @"error": @"Keychain 清理任务编号无效。" };
-        unsigned long long matchedItemCount = strtoull(keychainParts[2].UTF8String, NULL, 10);
+        unsigned long long matchedItemCount = strtoull(keychainParts[keychainParts.count == 8 ? 3 : 2].UTF8String, NULL, 10);
         NSMutableDictionary *mutableKeychainStatus = [@{
             @"bundleIdentifier": bundleID,
             @"requestID": keychainParts[0],
@@ -446,8 +459,25 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
             @"matchedItemCount": @(matchedItemCount),
             @"completedAt": [NSDate dateWithTimeIntervalSince1970:timestamp]
         } mutableCopy];
-        if (keychainParts.count == 4)
+        if (keychainParts.count == 8) {
+            mutableKeychainStatus[@"keychainCleanupSuccess"] = @([keychainParts[2] isEqualToString:@"1"]);
+            mutableKeychainStatus[@"matchedItemCount"] = @(matchedItemCount);
+            mutableKeychainStatus[@"remainingItemCount"] = @(strtoull(keychainParts[4].UTF8String, NULL, 10));
+            mutableKeychainStatus[@"appGroupCleanupSuccess"] = @([keychainParts[5] isEqualToString:@"1"]);
+            mutableKeychainStatus[@"appGroupContainerCount"] = @(strtoull(keychainParts[6].UTF8String, NULL, 10));
+            mutableKeychainStatus[@"appGroupRemainingCount"] = @(strtoull(keychainParts[7].UTF8String, NULL, 10));
+        } else if (keychainParts.count == 4) {
+            mutableKeychainStatus[@"matchedItemCount"] = @(matchedItemCount);
             mutableKeychainStatus[@"remainingItemCount"] = @(strtoull(keychainParts[3].UTF8String, NULL, 10));
+        } else if (keychainParts.count == 7) {
+            mutableKeychainStatus[@"matchedItemCount"] = @(matchedItemCount);
+            mutableKeychainStatus[@"remainingItemCount"] = @(strtoull(keychainParts[3].UTF8String, NULL, 10));
+            mutableKeychainStatus[@"appGroupCleanupSuccess"] = @([keychainParts[4] isEqualToString:@"1"]);
+            mutableKeychainStatus[@"appGroupContainerCount"] = @(strtoull(keychainParts[5].UTF8String, NULL, 10));
+            mutableKeychainStatus[@"appGroupRemainingCount"] = @(strtoull(keychainParts[6].UTF8String, NULL, 10));
+        } else {
+            mutableKeychainStatus[@"matchedItemCount"] = @(matchedItemCount);
+        }
         keychainStatus = mutableKeychainStatus;
     }
 

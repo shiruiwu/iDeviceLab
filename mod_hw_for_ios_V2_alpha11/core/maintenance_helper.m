@@ -1002,24 +1002,38 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
                       @"output": @"Keychain 清理任务已排队，尚未收到目标 App 的完成回报。请打开目标 App 一次，再检查结果。" };
         if ([shared[@"state"] isEqualToString:@"completed"] && [shared[@"success"] respondsToSelector:@selector(boolValue)]) {
             BOOL success = [shared[@"success"] boolValue];
+            BOOL keychainSuccess = [shared[@"keychainCleanupSuccess"] respondsToSelector:@selector(boolValue)]
+                ? [shared[@"keychainCleanupSuccess"] boolValue] : success;
             NSUInteger matchedItemCount = [shared[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [shared[@"matchedItemCount"] unsignedIntegerValue] : 0;
             NSNumber *remainingItemCount = [shared[@"remainingItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? shared[@"remainingItemCount"] : nil;
+            NSNumber *appGroupCleanupSuccess = [shared[@"appGroupCleanupSuccess"] respondsToSelector:@selector(boolValue)]
+                ? shared[@"appGroupCleanupSuccess"] : nil;
+            NSUInteger appGroupContainerCount = [shared[@"appGroupContainerCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? [shared[@"appGroupContainerCount"] unsignedIntegerValue] : 0;
+            NSUInteger appGroupRemainingCount = [shared[@"appGroupRemainingCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? [shared[@"appGroupRemainingCount"] unsignedIntegerValue] : 0;
             NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
             NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
             formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
             formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
             NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
             NSString *summary = remainingItemCount
-                ? [NSString stringWithFormat:@"Keychain %@；删除前命中 %lu 条，删除后复核剩余 %lu 条本机条目",
-                   (success && remainingItemCount.unsignedIntegerValue == 0) ? @"清理并复核成功" : @"清理未通过复核",
+                ? [NSString stringWithFormat:@"Keychain %@；目标 App 声明的访问组删除前命中 %lu 条，删除后复核剩余 %lu 条本机条目",
+                   (keychainSuccess && remainingItemCount.unsignedIntegerValue == 0) ? @"清理并复核成功" : @"清理未通过复核",
                    (unsigned long)matchedItemCount, (unsigned long)remainingItemCount.unsignedIntegerValue]
                 : (!success ? @"Keychain 清理失败；旧版状态没有删除后复核数据" : (matchedItemCount > 0
                     ? [NSString stringWithFormat:@"Keychain 清理请求完成；删除前命中 %lu 条，但旧版状态没有删除后复核数据", (unsigned long)matchedItemCount]
-                    : @"Keychain 任务完成，但目标私有组没有命中可删除的本机条目"));
+                    : @"Keychain 任务完成，但目标 App 声明的访问组没有命中可删除的本机条目"));
+            if (appGroupCleanupSuccess) {
+                summary = [summary stringByAppendingFormat:@"；App Group 容器已检查 %lu 个，仍有 %lu 个未清空",
+                           (unsigned long)appGroupContainerCount, (unsigned long)appGroupRemainingCount];
+            } else {
+                summary = [summary stringByAppendingString:@"；App Group 清理失败或未收到复核结果"];
+            }
             return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
-                      @"output": [NSString stringWithFormat:@"%@。\n完成时间：%@\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组、iCloud 同步项目、App Groups 及服务端数据不在此范围。若登录信息仍存在，需继续确认其存储位置。", summary, time] };
+                      @"output": [NSString stringWithFormat:@"%@。\n完成时间：%@\n范围：目标 App 签名声明的全部 Keychain 访问组本机条目和 App Group 容器；iCloud 同步条目及服务端数据不清理。共享组中的数据会同时影响使用该组的其他 App。", summary, time] };
         }
     }
     return Failure(@"当前没有共享状态记录。升级后先打开目标 App 一次，让仍在队列中的清理任务执行并回报，再检查结果。此提示本身不代表清理成功或失败，也不需要重做 App 数据清理。");

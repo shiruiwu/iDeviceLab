@@ -545,12 +545,20 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class]) {
             NSString *requestID = gModHWKeychainCleanupStatus[@"requestID"];
             NSNumber *success = gModHWKeychainCleanupStatus[@"success"];
+            NSNumber *keychainSuccess = gModHWKeychainCleanupStatus[@"keychainCleanupSuccess"];
             NSNumber *matchedCount = gModHWKeychainCleanupStatus[@"matchedItemCount"];
             NSNumber *remainingCount = gModHWKeychainCleanupStatus[@"remainingItemCount"];
+            NSNumber *appGroupsSuccess = gModHWKeychainCleanupStatus[@"appGroupCleanupSuccess"];
+            NSNumber *appGroupCount = gModHWKeychainCleanupStatus[@"appGroupContainerCount"];
+            NSNumber *appGroupRemaining = gModHWKeychainCleanupStatus[@"appGroupRemainingCount"];
             if (IsValidKeychainCleanupRequestID(requestID) && [success respondsToSelector:@selector(boolValue)])
-              keychainReport = [NSString stringWithFormat:@"%@-%d-%lu-%lu", requestID, [success boolValue],
+              keychainReport = [NSString stringWithFormat:@"%@-%d-%d-%lu-%lu-%d-%lu-%lu", requestID, [success boolValue],
+                  [keychainSuccess respondsToSelector:@selector(boolValue)] ? [keychainSuccess boolValue] : 0,
                   (unsigned long)([matchedCount respondsToSelector:@selector(unsignedIntegerValue)] ? [matchedCount unsignedIntegerValue] : 0),
-                  (unsigned long)([remainingCount respondsToSelector:@selector(unsignedIntegerValue)] ? [remainingCount unsignedIntegerValue] : 0)];
+                  (unsigned long)([remainingCount respondsToSelector:@selector(unsignedIntegerValue)] ? [remainingCount unsignedIntegerValue] : 0),
+                  [appGroupsSuccess respondsToSelector:@selector(boolValue)] ? [appGroupsSuccess boolValue] : 0,
+                  (unsigned long)([appGroupCount respondsToSelector:@selector(unsignedIntegerValue)] ? [appGroupCount unsignedIntegerValue] : 0),
+                  (unsigned long)([appGroupRemaining respondsToSelector:@selector(unsignedIntegerValue)] ? [appGroupRemaining unsignedIntegerValue] : 0)];
           }
           NSString *target = [NSString stringWithFormat:
               @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTestsPending=%d&fieldTests=%@&keychain=%@",
@@ -1373,13 +1381,18 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
   return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
-static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, NSUInteger matchedItemCount,
-                                          NSUInteger remainingItemCount) {
+static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, BOOL keychainCleanupSuccess,
+                                          NSUInteger matchedItemCount, NSUInteger remainingItemCount, BOOL appGroupCleanupSuccess,
+                                          NSUInteger appGroupContainerCount, NSUInteger appGroupRemainingCount) {
   if (!IsValidKeychainCleanupRequestID(requestID)) return;
   [gModHWKeychainCleanupStatus release];
   gModHWKeychainCleanupStatus = [[NSDictionary alloc] initWithObjectsAndKeys:
-      requestID, @"requestID", @(success), @"success", @(matchedItemCount), @"matchedItemCount",
+      requestID, @"requestID", @(success), @"success", @(keychainCleanupSuccess), @"keychainCleanupSuccess",
+      @(matchedItemCount), @"matchedItemCount",
       @(remainingItemCount), @"remainingItemCount",
+      @(appGroupCleanupSuccess), @"appGroupCleanupSuccess",
+      @(appGroupContainerCount), @"appGroupContainerCount",
+      @(appGroupRemainingCount), @"appGroupRemainingCount",
       [NSDate date], @"completedAt", nil];
 }
 
@@ -1410,7 +1423,7 @@ static NSUInteger CountKeychainItems(NSDictionary *query, BOOL *success) {
 typedef CFTypeRef (*ModHWSecTaskCreateFromSelfFn)(CFAllocatorRef allocator);
 typedef CFTypeRef (*ModHWSecTaskCopyValueForEntitlementFn)(CFTypeRef task, CFStringRef entitlement, CFErrorRef *error);
 
-static NSString *CurrentApplicationIdentifier(void) {
+static CFTypeRef CopyCurrentApplicationEntitlement(NSString *name) {
   static void *securityHandle = NULL;
   static dispatch_once_t onceToken;
   dispatch_once(&onceToken, ^{
@@ -1430,12 +1443,140 @@ static NSString *CurrentApplicationIdentifier(void) {
   ModHWSecTaskCopyValueForEntitlementFn copyEntitlement = (ModHWSecTaskCopyValueForEntitlementFn)copyAddress;
   CFTypeRef task = createTask(kCFAllocatorDefault);
   if (task == NULL) return nil;
-  CFTypeRef entitlement = copyEntitlement(task, CFSTR("application-identifier"), NULL);
+  CFTypeRef entitlement = copyEntitlement(task, (__bridge CFStringRef)name, NULL);
   CFRelease(task);
-  if (entitlement == NULL) return nil;
+  return entitlement;
+}
 
+static NSString *CurrentApplicationIdentifier(void) {
+  CFTypeRef entitlement = CopyCurrentApplicationEntitlement(@"application-identifier");
+  if (entitlement == NULL) return nil;
   id value = CFBridgingRelease(entitlement);
   return [value isKindOfClass:[NSString class]] ? value : nil;
+}
+
+static NSArray<NSString *> *CurrentApplicationKeychainGroups(NSString *applicationIdentifier, BOOL *valid) {
+  if (valid) *valid = NO;
+  if (![applicationIdentifier isKindOfClass:NSString.class] || applicationIdentifier.length == 0) return @[];
+  NSMutableOrderedSet<NSString *> *groups = [NSMutableOrderedSet orderedSetWithObject:applicationIdentifier];
+  CFTypeRef entitlement = CopyCurrentApplicationEntitlement(@"keychain-access-groups");
+  if (entitlement == NULL) {
+    if (valid) *valid = YES;
+    return groups.array;
+  }
+  id value = CFBridgingRelease(entitlement);
+  if (![value isKindOfClass:NSArray.class]) return @[];
+  NSArray *components = [applicationIdentifier componentsSeparatedByString:@"."];
+  if (components.count < 2 || [components[0] length] == 0) return @[];
+  NSString *teamPrefix = [components[0] stringByAppendingString:@"."];
+  NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:
+      @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-"] invertedSet];
+  for (id rawGroup in (NSArray *)value) {
+    if (![rawGroup isKindOfClass:NSString.class]) return @[];
+    NSString *group = rawGroup;
+    if (group.length == 0 || group.length > 255 || ![group hasPrefix:teamPrefix] ||
+        [group containsString:@".."] || [group hasSuffix:@"."] ||
+        [group rangeOfCharacterFromSet:invalid].location != NSNotFound) return @[];
+    [groups addObject:group];
+  }
+  if (valid) *valid = YES;
+  return groups.array;
+}
+
+static NSArray<NSString *> *CurrentApplicationGroupIdentifiers(BOOL *valid) {
+  if (valid) *valid = NO;
+  CFTypeRef entitlement = CopyCurrentApplicationEntitlement(@"com.apple.security.application-groups");
+  if (entitlement == NULL) {
+    if (valid) *valid = YES;
+    return @[];
+  }
+  id value = CFBridgingRelease(entitlement);
+  if (![value isKindOfClass:NSArray.class]) return @[];
+  NSMutableOrderedSet<NSString *> *groups = [NSMutableOrderedSet orderedSet];
+  NSCharacterSet *invalid = [[NSCharacterSet characterSetWithCharactersInString:
+      @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-"] invertedSet];
+  for (id rawGroup in (NSArray *)value) {
+    if (![rawGroup isKindOfClass:NSString.class]) return @[];
+    NSString *group = rawGroup;
+    if (group.length < 7 || group.length > 255 || ![group hasPrefix:@"group."] ||
+        [group containsString:@".."] || [group hasSuffix:@"."] ||
+        [group rangeOfCharacterFromSet:invalid].location != NSNotFound) return @[];
+    [groups addObject:group];
+  }
+  if (valid) *valid = YES;
+  return groups.array;
+}
+
+static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInteger *containerCount,
+                                             NSUInteger *remainingContainerCount, NSString **failureReason) {
+  if (containerCount) *containerCount = 0;
+  if (remainingContainerCount) *remainingContainerCount = 0;
+  if (groups.count == 0) return YES;
+  NSFileManager *fileManager = [NSFileManager defaultManager];
+  SEL containerSelector = sel_registerName("containerURLForSecurityApplicationGroupIdentifier:");
+  if (![fileManager respondsToSelector:containerSelector]) {
+    if (failureReason) *failureReason = @"当前系统不支持查询 App Group 容器。";
+    return NO;
+  }
+  NSString *sharedRoot = @"/var/mobile/Containers/Shared/AppGroup";
+  char resolvedRoot[PATH_MAX] = {0};
+  if (!realpath(sharedRoot.fileSystemRepresentation, resolvedRoot)) {
+    if (failureReason) *failureReason = @"无法验证 App Group 容器根目录。";
+    return NO;
+  }
+  NSString *rootPrefix = [[NSString stringWithUTF8String:resolvedRoot] stringByAppendingString:@"/"];
+  BOOL success = YES;
+  NSUInteger processed = 0, remainingGroups = 0;
+  NSURL *(*containerURL)(id, SEL, id) = (void *)objc_msgSend;
+  for (NSString *group in groups) {
+    NSURL *url = containerURL(fileManager, containerSelector, group);
+    NSString *path = url.isFileURL ? url.URLByStandardizingPath.path : nil;
+    char resolvedPath[PATH_MAX] = {0};
+    if (![path isKindOfClass:NSString.class] || !realpath(path.fileSystemRepresentation, resolvedPath)) {
+      success = NO; remainingGroups++;
+      if (failureReason && !*failureReason) *failureReason = [NSString stringWithFormat:@"无法解析 App Group 容器 %@。", group];
+      continue;
+    }
+    NSString *safePath = [NSString stringWithUTF8String:resolvedPath];
+    if (![safePath hasPrefix:rootPrefix]) {
+      success = NO; remainingGroups++;
+      if (failureReason && !*failureReason) *failureReason = @"App Group 容器路径超出系统共享容器目录。";
+      continue;
+    }
+    NSString *metadataPath = [safePath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+    struct stat metadataStat;
+    NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
+    if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 || !S_ISREG(metadataStat.st_mode) ||
+        S_ISLNK(metadataStat.st_mode) || ![metadata[@"MCMMetadataIdentifier"] isEqualToString:group]) {
+      success = NO; remainingGroups++;
+      if (failureReason && !*failureReason) *failureReason = @"App Group 容器注册标识与签名声明不符。";
+      continue;
+    }
+    NSArray<NSString *> *children = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
+    if (![children isKindOfClass:NSArray.class]) {
+      success = NO; remainingGroups++;
+      if (failureReason && !*failureReason) *failureReason = [NSString stringWithFormat:@"无法枚举 App Group 容器 %@。", group];
+      continue;
+    }
+    processed++;
+    for (NSString *child in children) {
+      if ([child isEqualToString:@".com.apple.mobile_container_manager.metadata.plist"]) continue;
+      NSError *removeError = nil;
+      if (![fileManager removeItemAtPath:[safePath stringByAppendingPathComponent:child] error:&removeError]) {
+        success = NO;
+        if (failureReason && !*failureReason)
+          *failureReason = [NSString stringWithFormat:@"清除 App Group 容器 %@ 失败：%@。", group, removeError.localizedDescription ?: @"文件系统错误"];
+      }
+    }
+    NSArray<NSString *> *remaining = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
+    NSUInteger remainingCount = 0;
+    for (NSString *child in remaining)
+      if (![child isEqualToString:@".com.apple.mobile_container_manager.metadata.plist"]) remainingCount++;
+    if (remainingCount > 0) { success = NO; remainingGroups++; }
+  }
+  if (containerCount) *containerCount = processed;
+  if (remainingContainerCount) *remainingContainerCount = remainingGroups;
+  return success;
 }
 
 static void ProcessPendingKeychainCleanup(void) {
@@ -1459,12 +1600,14 @@ static void ProcessPendingKeychainCleanup(void) {
           NSString *oldRequestID = oldResult[@"requestID"];
           if (
             IsValidKeychainCleanupRequestID(oldRequestID)) {
-            BOOL oldSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
+            BOOL oldKeychainSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
+            BOOL oldAppGroupSuccess = [oldResult[@"appGroupCleanupSuccess"] respondsToSelector:@selector(boolValue)] && [oldResult[@"appGroupCleanupSuccess"] boolValue];
+            BOOL oldSuccess = oldKeychainSuccess && oldAppGroupSuccess;
             NSUInteger oldCount = [oldResult[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [oldResult[@"matchedItemCount"] unsignedIntegerValue] : 0;
             NSUInteger oldRemainingCount = [oldResult[@"remainingItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [oldResult[@"remainingItemCount"] unsignedIntegerValue] : 0;
-            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldCount, oldRemainingCount);
+            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldKeychainSuccess, oldCount, oldRemainingCount, oldAppGroupSuccess, 0, 0);
           }
         }
       }
@@ -1480,8 +1623,12 @@ static void ProcessPendingKeychainCleanup(void) {
 
     NSMutableArray *itemResults = [NSMutableArray array];
     BOOL overallSuccess = YES;
+    BOOL keychainCleanupSuccess = YES;
     NSUInteger matchedItemCount = 0;
     NSUInteger remainingItemCount = 0;
+    NSUInteger appGroupContainerCount = 0;
+    NSUInteger appGroupRemainingCount = 0;
+    BOOL appGroupCleanupSuccess = NO;
     NSString *applicationIdentifier = nil;
     NSString *failureReason = nil;
 
@@ -1491,8 +1638,16 @@ static void ProcessPendingKeychainCleanup(void) {
         applicationIdentifier.length <= requiredSuffix.length ||
         ![applicationIdentifier hasSuffix:requiredSuffix]) {
       overallSuccess = NO;
+      keychainCleanupSuccess = NO;
       failureReason = @"无法读取或验证目标 App 的 application-identifier Entitlement。";
     } else {
+      BOOL accessGroupsValid = NO;
+      NSArray<NSString *> *accessGroups = CurrentApplicationKeychainGroups(applicationIdentifier, &accessGroupsValid);
+      if (!accessGroupsValid || accessGroups.count == 0) {
+        overallSuccess = NO;
+        keychainCleanupSuccess = NO;
+        failureReason = @"无法读取或验证目标 App 签名声明的 Keychain 访问组。";
+      }
       NSArray *classes = @[
         @{@"name": @"generic-password", @"class": (__bridge id)kSecClassGenericPassword},
         @{@"name": @"internet-password", @"class": (__bridge id)kSecClassInternetPassword},
@@ -1500,42 +1655,61 @@ static void ProcessPendingKeychainCleanup(void) {
         @{@"name": @"key", @"class": (__bridge id)kSecClassKey},
         @{@"name": @"identity", @"class": (__bridge id)kSecClassIdentity}
       ];
-      for (NSDictionary *entry in classes) {
-        NSDictionary *query = @{
-          (__bridge id)kSecClass: entry[@"class"],
-          (__bridge id)kSecAttrAccessGroup: applicationIdentifier,
-          (__bridge id)kSecAttrSynchronizable: @NO
-        };
-        BOOL countSucceeded = NO;
-        NSUInteger classMatchCount = CountKeychainItems(query, &countSucceeded);
-        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-        BOOL remainingCountSucceeded = NO;
-        NSUInteger classRemainingCount = CountKeychainItems(query, &remainingCountSucceeded);
-        BOOL okay = (status == errSecSuccess || status == errSecItemNotFound) && countSucceeded &&
-                    remainingCountSucceeded && classRemainingCount == 0;
-        if (!okay) overallSuccess = NO;
-        if (countSucceeded) matchedItemCount += classMatchCount;
-        if (remainingCountSucceeded) remainingItemCount += classRemainingCount;
-        [itemResults addObject:@{
-          @"class": entry[@"name"],
-          @"status": @(status),
-          @"matchedBeforeDelete": @(classMatchCount),
-          @"remainingAfterDelete": @(classRemainingCount),
-          @"countQuerySucceeded": @(countSucceeded),
-          @"remainingCountQuerySucceeded": @(remainingCountSucceeded),
-          @"success": @(okay)
-        }];
+      if (accessGroupsValid) {
+        for (NSString *accessGroup in accessGroups) {
+          for (NSDictionary *entry in classes) {
+            NSDictionary *query = @{
+              (__bridge id)kSecClass: entry[@"class"],
+              (__bridge id)kSecAttrAccessGroup: accessGroup,
+              (__bridge id)kSecAttrSynchronizable: @NO
+            };
+            BOOL countSucceeded = NO;
+            NSUInteger classMatchCount = CountKeychainItems(query, &countSucceeded);
+            OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+            BOOL remainingCountSucceeded = NO;
+            NSUInteger classRemainingCount = CountKeychainItems(query, &remainingCountSucceeded);
+            BOOL okay = (status == errSecSuccess || status == errSecItemNotFound) && countSucceeded &&
+                        remainingCountSucceeded && classRemainingCount == 0;
+            if (!okay) { overallSuccess = NO; keychainCleanupSuccess = NO; }
+            if (countSucceeded) matchedItemCount += classMatchCount;
+            if (remainingCountSucceeded) remainingItemCount += classRemainingCount;
+            [itemResults addObject:@{
+              @"accessGroup": accessGroup,
+              @"class": entry[@"name"],
+              @"status": @(status),
+              @"matchedBeforeDelete": @(classMatchCount),
+              @"remainingAfterDelete": @(classRemainingCount),
+              @"countQuerySucceeded": @(countSucceeded),
+              @"remainingCountQuerySucceeded": @(remainingCountSucceeded),
+              @"success": @(okay)
+            }];
+          }
+        }
       }
+
+      BOOL appGroupsValid = NO;
+      NSArray<NSString *> *appGroups = CurrentApplicationGroupIdentifiers(&appGroupsValid);
+      if (appGroupsValid) {
+        appGroupCleanupSuccess = ClearDeclaredAppGroupContainers(appGroups, &appGroupContainerCount,
+                                                                   &appGroupRemainingCount, &failureReason);
+      } else {
+        failureReason = failureReason ?: @"无法读取或验证目标 App 签名声明的 App Group。";
+      }
+      if (!appGroupsValid || !appGroupCleanupSuccess) overallSuccess = NO;
     }
 
     NSMutableDictionary *result = [@{
       @"bundleIdentifier": bundleID,
       @"requestID": requestID,
       @"success": @(overallSuccess),
+      @"keychainCleanupSuccess": @(keychainCleanupSuccess),
       @"matchedItemCount": @(matchedItemCount),
       @"remainingItemCount": @(remainingItemCount),
+      @"appGroupCleanupSuccess": @(appGroupCleanupSuccess),
+      @"appGroupContainerCount": @(appGroupContainerCount),
+      @"appGroupRemainingCount": @(appGroupRemainingCount),
       @"applicationIdentifier": applicationIdentifier ?: @"",
-      @"scope": @"private application-identifier group; local non-synchronizable items only",
+      @"scope": @"all signed target-app Keychain access groups (local only) and declared App Group containers; iCloud synchronization excluded",
       @"items": itemResults,
       @"completedAt": [NSDate date]
     } mutableCopy];
@@ -1548,8 +1722,10 @@ static void ProcessPendingKeychainCleanup(void) {
       unlink(requestPath.fileSystemRepresentation);
       // Mirror completion to Core so Root Helper does not need to enumerate
       // the protected Data/Application directory.
-      StoreKeychainCleanupCompletion(requestID, overallSuccess, matchedItemCount, remainingItemCount);
-      NSLog(@"[mod_hw] Keychain cleanup %@ for %@ (private app-ID group only).",
+      StoreKeychainCleanupCompletion(requestID, overallSuccess, keychainCleanupSuccess,
+                                     matchedItemCount, remainingItemCount,
+                                     appGroupCleanupSuccess, appGroupContainerCount, appGroupRemainingCount);
+      NSLog(@"[mod_hw] Local Keychain/App Group cleanup %@ for %@.",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {
       NSLog(@"[mod_hw] Keychain cleanup result could not be saved for %@.", bundleID);

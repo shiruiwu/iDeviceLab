@@ -214,7 +214,9 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
       "fieldTestsPending" in helper_text and "自检正在后台运行" in helper_text and
       "remainingAfterDelete" in gestalt_source and "classRemainingCount == 0" in gestalt_source and
+      "CurrentApplicationKeychainGroups" in gestalt_source and "ClearDeclaredAppGroupContainers" in gestalt_source and
       "remainingItemCount" in helper_text and "删除后复核剩余" in helper_text and
+      "全部 Keychain 访问组本机条目和 App Group 容器" in helper_text and
       all(f'@"{field}"' in (ROOT / "core/main.m").read_text() for field in (
           "API.UIDevice.systemVersion", "API.NSProcessInfo.operatingSystemVersion",
           "sysctl.MIB.ProductType", "sysctl.MIB.HWModelStr", "sysctl.MIB.KERN_OSVERSION",
@@ -245,7 +247,7 @@ check('Label("清理中心", systemImage: "sparkles")' in profile_view and
       "onOpenCleanup?()" in profile_view and "showingCleanupModule" in manager and
       'Label("权限助手尚未配对", systemImage: "exclamationmark.triangle.fill")' in manager and
       'Button(maintenanceRunning ? "正在配对…" : "配对 / 更新权限助手")' in manager and
-      "本地数据按整个 App 容器清理，不支持逐项勾选" in manager and
+      "清理目标 App 的整个私有容器" in manager and "App Group 容器" in manager and
       'cleanupScopeRow("App 安装记录", result: "保留"' in manager and
       'cleanupScopeRow("iOS 容器注册信息", result: "保留"' in manager and
       'cleanupScopeRow("系统权限及运行服务", result: "保留"' in manager,
@@ -395,7 +397,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.26~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.27~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -514,7 +516,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.26~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.27~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
@@ -593,8 +595,8 @@ if app_cleanup.is_file():
           '<key>requestID</key><string>$REQUEST_ID</string>' in src and
           '<key>state</key><string>pending</string>' in src,
           "App cleanup removes stale Keychain status before queuing a uniquely identified request")
-    check("Keychain" in src and "App Groups" in src,
-          "App cleanup documents Keychain and App Groups as excluded")
+    check("全部本机 Keychain 访问组和 App Group 容器" in src and "可能影响使用这些组的其他 App" in src,
+          "App cleanup documents signed group cleanup and its shared-data effect")
     check("REMAINING=" in src and "清理后仍有未删除项目" in src,
           "App cleanup verifies the container is empty except for its required MCM registration marker")
     check('STATUS_PATH="$STATUS_DIR/$BUNDLE_ID.keychain.plist"' in src and

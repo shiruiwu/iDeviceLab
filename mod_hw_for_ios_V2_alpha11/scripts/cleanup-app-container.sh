@@ -134,6 +134,6 @@ else
 fi
 
 echo "Keychain 清理状态：$KEYCHAIN_STATUS"
-echo '范围：仅目标 App 私有 application-identifier 访问组的本机条目；共享 Keychain 组及 iCloud 同步条目不删除。'
-echo 'App Groups、共享容器、系统数据库、通知/云端记录或服务端数据不在清理范围内。'
+echo '目标 App 下次启动时会按签名 Entitlements 清理其全部本机 Keychain 访问组和 App Group 容器；iCloud 同步条目不删除。'
+echo '共享 Keychain 组和 App Group 中的数据也会被删除，并可能影响使用这些组的其他 App。系统数据、通知/云端记录及服务端数据不在清理范围内。'
 exit 0
