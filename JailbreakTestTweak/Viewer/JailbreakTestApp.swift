@@ -232,6 +232,11 @@ struct ContentView: View {
                     }
                     Text("探测命中表示目标调用过相关接口；“已模拟返回”表示 JBT 已对该次调用返回模拟结果，不表示目标实际检测成功。记录会保留以便诊断。")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let url = model.exportURL {
+                        ShareLink(item: url) {
+                            Label("导出诊断报告", systemImage: "square.and.arrow.up")
+                        }
+                    }
                 }
                 Section("最近记录") {
                     let events = Array((model.report?.events ?? []).suffix(30).reversed())
@@ -261,9 +266,6 @@ struct ContentView: View {
                         .disabled(model.report?.events?.isEmpty != false)
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    if let url = model.exportURL {
-                        ShareLink(item: url) { Image(systemName: "square.and.arrow.up") }
-                    }
                     Button { Task { await model.refresh() } } label: {
                         Image(systemName: "arrow.clockwise")
                     }.disabled(model.loading)
