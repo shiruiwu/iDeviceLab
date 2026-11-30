@@ -113,7 +113,6 @@ static void LoadFingerprintConfig(void)
     }
     return ret;
 }
-%end
 
 #pragma mark - host_info
 %hookf(kern_return_t, host_info, host_t host, host_flavor_t flavor, host_info_t info, mach_msg_type_number_t *infoCnt)
@@ -125,7 +124,6 @@ static void LoadFingerprintConfig(void)
     }
     return ret;
 }
-%end
 
 #pragma mark - sysctlbyname 【修复：长度查询分支、空判断、缓冲区边界】
 %hookf(int, sysctlbyname, const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen)
@@ -223,7 +221,6 @@ static void LoadFingerprintConfig(void)
     }
     return %orig;
 }
-%end
 
 #pragma mark - uname 【修复：version字段单独读取unameVer，不再复用kern.osversion】
 %hookf(int, uname, struct utsname *un)
@@ -241,4 +238,3 @@ static void LoadFingerprintConfig(void)
     }
     return ret;
 }
-%end
