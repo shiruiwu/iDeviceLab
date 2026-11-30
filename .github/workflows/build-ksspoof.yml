@@ -38,13 +38,19 @@ jobs:
           THEOS: ${{ github.workspace }}/theos
         run: |
           set -euo pipefail
+          plutil -lint modules/KSSpoof/filter.plist modules/KSSpoof/KSSpoof.plist
+          # fp.json is supplied separately on the test device; never stage it into the package.
+          rm -rf modules/KSSpoof/layout/Library/KSSnapshot
           make -C modules/KSSpoof clean package FINALPACKAGE=1
           PACKAGE="$(find modules/KSSpoof/packages -maxdepth 1 -type f -name '*.deb' -print -quit)"
           test -n "$PACKAGE"
           dpkg-deb --info "$PACKAGE"
           dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.dylib'
           dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/MobileSubstrate/DynamicLibraries/KSSpoof.plist'
-          dpkg-deb --contents "$PACKAGE" | grep -F 'var/jb/Library/KSSnapshot/fp.json'
+          if dpkg-deb --contents "$PACKAGE" | grep -F 'KSSnapshot/fp.json'; then
+            echo 'fp.json must not be included in the DEB' >&2
+            exit 1
+          fi
           dpkg-deb -f "$PACKAGE" Package Version Architecture
 
       - name: Upload KSSpoof package
