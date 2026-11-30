@@ -64,7 +64,7 @@ final class ReportModel: ObservableObject {
             hooksEnabled = try JSONDecoder().decode(JBTModeResponse.self, from: modeData).enabled
             error = nil
         } catch {
-            self.error = "无法连接本机诊断服务。请确认独立 DEB 已安装并且越狱环境已启动。"
+            self.error = "无法连接本机诊断服务（\(error.localizedDescription)）。请查看 /var/mobile/Library/Logs/JailbreakTestTweak/install.log。"
         }
     }
 
@@ -85,7 +85,7 @@ final class ReportModel: ObservableObject {
             modeMessage = "设置已保存。完全退出并重新启动目标 App 后生效。"
         } catch {
             hooksEnabled = previousValue
-            modeMessage = "后台服务未响应，设置未更改。"
+            modeMessage = "后台服务未响应，设置未更改（\(error.localizedDescription)）。"
             self.error = modeMessage
         }
     }

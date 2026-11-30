@@ -1,32 +1,78 @@
 #!/bin/sh
-set -e
-LOG_DIR=/var/mobile/Library/Logs/JailbreakTestTweak
-mkdir -p "$LOG_DIR"
-chown mobile:mobile "$LOG_DIR" 2>/dev/null || true
-chmod 0700 "$LOG_DIR"
+set -eu
 
+JBROOT=$(CDPATH= cd -- /var/jb 2>/dev/null && pwd -P) || exit 0
+LOG_DIR=/var/mobile/Library/Logs/JailbreakTestTweak
+LOG_FILE=$LOG_DIR/install.log
+mkdir -p "$LOG_DIR"
+touch "$LOG_FILE" "$LOG_DIR/reportd.log" "$LOG_DIR/reportd-error.log"
+chown mobile:mobile "$LOG_DIR" "$LOG_FILE" "$LOG_DIR/reportd.log" "$LOG_DIR/reportd-error.log" 2>/dev/null || true
+chmod 0700 "$LOG_DIR"
+chmod 0600 "$LOG_FILE" "$LOG_DIR/reportd.log" "$LOG_DIR/reportd-error.log"
+exec >>"$LOG_FILE" 2>&1
+
+echo "===== JailbreakTestTweak configure: $(date) ====="
 CFG=/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist
 if [ ! -f "$CFG" ]; then
-cat > "$CFG" <<'EOF'
+  cat > "$CFG" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict><key>enabled</key><false/></dict></plist>
 EOF
 fi
+chown mobile:mobile "$CFG" 2>/dev/null || true
 chmod 0600 "$CFG"
 
-DAEMON=/var/jb/usr/libexec/jbt-reportd
-PLIST=/var/jb/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist
-if [ -x "$DAEMON" ] && [ -f "$PLIST" ]; then
-  chmod 0755 "$DAEMON"
-  /bin/launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
-  /bin/launchctl bootstrap system "$PLIST"
-  /bin/launchctl kickstart -k system/com.idevelab.jbt-reportd
+DAEMON="$JBROOT/usr/libexec/jbt-reportd"
+PLIST="$JBROOT/Library/LaunchDaemons/com.idevelab.jbt-reportd.plist"
+LABEL=system/com.idevelab.jbt-reportd
+if [ ! -x "$DAEMON" ] || [ ! -s "$PLIST" ]; then
+  echo "ERROR: report daemon or launchd plist is missing"
+  exit 0
 fi
 
-APP=/var/jb/Applications/JailbreakTest.app
+LAUNCHCTL=""
+for candidate in \
+  "$JBROOT/usr/bin/launchctl" \
+  "$JBROOT/usr/sbin/launchctl" \
+  "$JBROOT/basebin/launchctl" \
+  "$JBROOT/bin/launchctl" \
+  "$JBROOT/sbin/launchctl" \
+  /bin/launchctl /sbin/launchctl /usr/bin/launchctl /usr/sbin/launchctl /usr/libexec/launchctl; do
+  if [ -x "$candidate" ]; then LAUNCHCTL=$candidate; break; fi
+done
+if [ -z "$LAUNCHCTL" ] && command -v launchctl >/dev/null 2>&1; then
+  LAUNCHCTL=$(command -v launchctl)
+fi
+if [ -z "$LAUNCHCTL" ]; then
+  echo "ERROR: no usable launchctl found under $JBROOT or standard paths"
+  exit 0
+fi
+echo "Using launchctl: $LAUNCHCTL"
+
+"$LAUNCHCTL" bootout system "$PLIST" >/dev/null 2>&1 || true
+"$LAUNCHCTL" enable "$LABEL" || { echo "ERROR: launchctl enable failed"; exit 0; }
+"$LAUNCHCTL" bootstrap system "$PLIST" || { echo "ERROR: launchctl bootstrap failed"; exit 0; }
+attempt=0
+while [ "$attempt" -lt 5 ]; do
+  "$LAUNCHCTL" kickstart -k "$LABEL" >/dev/null 2>&1 || true
+  SERVICE_STATE=$("$LAUNCHCTL" print "$LABEL" 2>&1) || SERVICE_STATE=""
+  if printf '%s\n' "$SERVICE_STATE" | grep -Eq 'pid = [1-9][0-9]*'; then
+    echo "RUNNING: $LABEL"
+    break
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+if [ "$attempt" -ge 5 ]; then
+  echo "ERROR: report daemon did not report a running PID"
+  "$LAUNCHCTL" print "$LABEL" 2>&1 || true
+  tail -n 80 "$LOG_DIR/reportd-error.log" 2>/dev/null || true
+fi
+
+APP="$JBROOT/Applications/JailbreakTest.app"
 if [ -d "$APP" ]; then
-  if [ -x /var/jb/usr/bin/uicache ]; then
-    /var/jb/usr/bin/uicache -p "$APP" >/dev/null 2>&1 || true
+  if [ -x "$JBROOT/usr/bin/uicache" ]; then
+    "$JBROOT/usr/bin/uicache" -p "$APP" >/dev/null 2>&1 || true
   elif command -v uicache >/dev/null 2>&1; then
     uicache -p "$APP" >/dev/null 2>&1 || true
   fi

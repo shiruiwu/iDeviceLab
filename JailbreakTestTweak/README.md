@@ -7,6 +7,7 @@
 - 诊断页面通过 127.0.0.1 本机回环接口读取报告；Hook 事件由目标进程发送给本机报告服务保存，避免目标 App 沙盒无法写入系统日志目录
 - 本地报告服务只绑定回环地址，不监听局域网网卡
 - 与配置管理器共存时，JBT 保持自身 hooks 工作，但不会隐藏管理器 dylib 和配置路径；管理器源码无需修改
+- 报告服务由 rootless LaunchDaemon 启动；启动诊断写入 `/var/mobile/Library/Logs/JailbreakTestTweak/install.log`
 
 ## 检测项目
 

@@ -3,6 +3,8 @@
 <plist version="1.0"><dict>
 <key>Label</key><string>com.idevelab.jbt-reportd</string>
 <key>ProgramArguments</key><array><string>/var/jb/usr/libexec/jbt-reportd</string></array>
+<key>UserName</key><string>mobile</string>
+<key>GroupName</key><string>mobile</string>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>ProcessType</key><string>Background</string>
