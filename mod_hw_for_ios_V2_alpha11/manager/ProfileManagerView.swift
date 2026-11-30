@@ -17,7 +17,6 @@ struct ProfileManagerView: View {
     var onRefreshApps: (() -> Void)? = nil
     var onOperation: ((String, Bool, String) -> Void)? = nil
     var onOpenCleanup: (() -> Void)? = nil
-    var onOpenBackupRestore: (() -> Void)? = nil
     @EnvironmentObject private var store: ProfileStore
     @State private var alertMessage: String?
     @State private var newAppName = ""
@@ -95,21 +94,6 @@ struct ProfileManagerView: View {
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                             Text("指定应用本地数据")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 5)
-                    }
-                    .buttonStyle(.bordered)
-                    Button {
-                        onOpenBackupRestore?()
-                    } label: {
-                        HStack {
-                            Label("备份与还原", systemImage: "externaldrive.badge.timemachine")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("应用本地数据")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
