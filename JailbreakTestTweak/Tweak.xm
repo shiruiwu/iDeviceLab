@@ -3,7 +3,6 @@
 #import <UIKit/UIKit.h>
 #import <dispatch/dispatch.h>
 #import <mach-o/dyld.h>
-#import <dlfcn.h>
 #import <sys/sysctl.h>
 #import <sys/types.h>
 #import <stdint.h>
@@ -28,10 +27,6 @@ static BOOL gEnabled = NO;
 static BOOL gManagerLoaded = NO;
 static __thread BOOL gWriting = NO;
 static uint32_t gLastImageCount = UINT32_MAX;
-typedef uint32_t (*JBTDyldImageCountFunction)(void);
-typedef const char *(*JBTDyldImageNameFunction)(uint32_t);
-static JBTDyldImageCountFunction gOriginalDyldImageCount = NULL;
-static JBTDyldImageNameFunction gOriginalDyldImageName = NULL;
 
 static BOOL MatchPath(NSString *path) {
     if (!path.length) return NO;
@@ -263,38 +258,6 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     return gEnabled && hit;
 }
 
-static BOOL IsHiddenDyldImage(uint32_t index) {
-    if (!gEnabled || !gOriginalDyldImageName) return NO;
-    const char *rawPath = gOriginalDyldImageName(index);
-    NSString *path = StringFromPath(rawPath);
-    return MatchDyldImagePath(path);
-}
-
-// Present one consistent, compacted image list to public dyld enumeration APIs.
-// Returning an empty name for an image while leaving the original count and
-// indexes exposed is itself an easy consistency check.
-static uint32_t PhysicalDyldImageIndex(uint32_t visibleIndex) {
-    if (!gOriginalDyldImageCount || !gOriginalDyldImageName) return UINT32_MAX;
-    uint32_t total = gOriginalDyldImageCount();
-    uint32_t visible = 0;
-    for (uint32_t physical = 0; physical < total; physical++) {
-        if (IsHiddenDyldImage(physical)) continue;
-        if (visible == visibleIndex) return physical;
-        visible++;
-    }
-    return UINT32_MAX;
-}
-
-static uint32_t VisibleDyldImageCount(void) {
-    if (!gOriginalDyldImageCount || !gOriginalDyldImageName) return UINT32_MAX;
-    uint32_t total = gOriginalDyldImageCount();
-    uint32_t visible = 0;
-    for (uint32_t physical = 0; physical < total; physical++) {
-        if (!IsHiddenDyldImage(physical)) visible++;
-    }
-    return visible;
-}
-
 %group JBTObjC
 %hook NSFileManager
 - (BOOL)fileExistsAtPath:(NSString *)path {
@@ -470,88 +433,20 @@ static uint32_t VisibleDyldImageCount(void) {
     return value;
 }
 %hookf(uint32_t, _dyld_image_count) {
-    uint32_t count = gEnabled ? VisibleDyldImageCount() : %orig;
-    if (count == UINT32_MAX) count = %orig;
+    uint32_t count = %orig;
     if (count != gLastImageCount) {
         gLastImageCount = count;
-        Record(@"dyld_image_count", [NSString stringWithFormat:@"%u", count], gEnabled ? @"simulated-filtered-count" : @"observed");
+        Record(@"dyld_image_count", [NSString stringWithFormat:@"%u", count], @"observed");
     }
     return count;
 }
 %hookf(const char *, _dyld_get_image_name, uint32_t index) {
-    if (!gEnabled) {
-        const char *raw = %orig;
-        NSString *path = StringFromPath(raw);
-        if (MatchDyldImagePath(path)) Record(@"dyld_image", path, @"detected");
-        return raw;
-    }
-    if (!gOriginalDyldImageCount || !gOriginalDyldImageName) {
-        const char *raw = %orig;
-        NSString *path = StringFromPath(raw);
-        BOOL hit = MatchDyldImagePath(path);
-        if (hit) Record(@"dyld_image", path, @"simulated-hidden-fallback");
-        return hit ? "" : raw;
-    }
-    uint32_t physical = PhysicalDyldImageIndex(index);
-    if (physical == UINT32_MAX) return NULL;
-    const char *raw = NULL;
-    if (gOriginalDyldImageName) raw = gOriginalDyldImageName(physical);
-    else raw = %orig;
+    const char *raw = %orig;
     NSString *path = StringFromPath(raw);
-    if (MatchDyldImagePath(path)) Record(@"dyld_image", path, @"simulated-hidden");
+    BOOL hit = MatchDyldImagePath(path);
+    if (hit) Record(@"dyld_image", path, gEnabled ? @"simulated-hidden" : @"detected");
+    if (gEnabled && hit) return "";
     return raw;
-}
-%hookf(const struct mach_header *, _dyld_get_image_header, uint32_t index) {
-    if (!gEnabled) return %orig;
-    if (!gOriginalDyldImageCount || !gOriginalDyldImageName) return %orig;
-    uint32_t physical = PhysicalDyldImageIndex(index);
-    if (physical == UINT32_MAX) return NULL;
-    Record(@"dyld_image_header", [NSString stringWithFormat:@"visible=%u physical=%u", index, physical], @"simulated-remapped-index");
-    return %orig(physical);
-}
-%hookf(intptr_t, _dyld_get_image_vmaddr_slide, uint32_t index) {
-    if (!gEnabled) return %orig;
-    if (!gOriginalDyldImageCount || !gOriginalDyldImageName) return %orig;
-    uint32_t physical = PhysicalDyldImageIndex(index);
-    if (physical == UINT32_MAX) return 0;
-    Record(@"dyld_image_slide", [NSString stringWithFormat:@"visible=%u physical=%u", index, physical], @"simulated-remapped-index");
-    return %orig(physical);
-}
-%hookf(const char **, objc_copyImageNames, unsigned int *outCount) {
-    const char **images = %orig;
-    if (!gEnabled || !images || !outCount) return images;
-    unsigned int count = *outCount;
-    unsigned int visible = 0;
-    for (unsigned int index = 0; index < count; index++) {
-        NSString *path = StringFromPath(images[index]);
-        if (MatchDyldImagePath(path)) {
-            Record(@"objc_copyImageNames", path, @"simulated-hidden");
-            continue;
-        }
-        images[visible++] = images[index];
-    }
-    *outCount = visible;
-    return images;
-}
-%hookf(const char *, class_getImageName, Class cls) {
-    const char *path = %orig;
-    NSString *value = StringFromPath(path);
-    if (gEnabled && MatchDyldImagePath(value)) {
-        Record(@"class_getImageName", value, @"simulated-hidden");
-        return NULL;
-    }
-    if (MatchDyldImagePath(value)) Record(@"class_getImageName", value, @"detected");
-    return path;
-}
-%hookf(const char **, objc_copyClassNamesForImage, const char *image, unsigned int *outCount) {
-    NSString *path = StringFromPath(image);
-    if (gEnabled && MatchDyldImagePath(path)) {
-        if (outCount) *outCount = 0;
-        Record(@"objc_copyClassNamesForImage", path, @"simulated-hidden");
-        return NULL;
-    }
-    if (MatchDyldImagePath(path)) Record(@"objc_copyClassNamesForImage", path, @"detected");
-    return %orig;
 }
 %hookf(int, sysctl, int *name, u_int nameCount, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
     int result = %orig;
@@ -595,12 +490,9 @@ static uint32_t VisibleDyldImageCount(void) {
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
-        // Detect before installing our dyld hooks so the manager can keep its
-        // substrate runtime visible throughout its own initialization.
+        // Detect the manager before installing JBT hooks; its constructor has
+        // already loaded the Substrate runtime when the manager image is present.
         gManagerLoaded = IsProfileManagerLoaded();
-        // Capture dyld's original enumerators before Logos installs interposes.
-        gOriginalDyldImageCount = (JBTDyldImageCountFunction)dlsym(RTLD_NEXT, "_dyld_image_count");
-        gOriginalDyldImageName = (JBTDyldImageNameFunction)dlsym(RTLD_NEXT, "_dyld_get_image_name");
         // The profile manager has already run its constructor when its image is
         // present. Install JBT hooks now, after it, so target startup checks do
         // not run in the gap before the main queue starts processing blocks.

@@ -88,7 +88,7 @@ final class ReportModel: ObservableObject {
             hooksEnabled = try JSONDecoder().decode(JBTModeResponse.self, from: modeData).enabled
             error = nil
         } catch {
-            self.error = "无法连接本机诊断服务（\(error.localizedDescription)）。请查看 /var/mobile/Library/Logs/JailbreakTestTweak/install.log。"
+            self.error = "无法连接本机诊断服务（\(error.localizedDescription)）。请查看 install.log 和 reportd-error.log。"
         }
     }
 
@@ -176,7 +176,7 @@ struct ContentView: View {
     @State private var showingShareSheet = false
     private let rows: [(String, [String], String)] = [
         ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "contentsOfDirectoryAtURL", "attributesOfItemAtPath", "attributesOfItemAtURL", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "readlinkat", "realpath", "faccessat", "fstatat", "statfs", "fstatfs", "getattrlist", "opendir", "readdir"], "folder"),
-        ("动态库检测", ["dyld_image", "dyld_image_count", "dyld_image_header", "dyld_image_slide", "objc_copyImageNames", "class_getImageName", "objc_copyClassNamesForImage"], "cpu"),
+        ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
         ("URL Scheme 检测", ["canOpenURL"], "link"),
         ("环境变量检测", ["getenv", "processInfo.environment"], "terminal"),
         ("进程枚举检测", ["sysctl"], "list.bullet.rectangle"),
