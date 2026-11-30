@@ -1,0 +1,19 @@
+{
+    "machine": "iPhone13,2",
+    "model": "iPhone 12",
+    "memSize": 4294967296,
+    "osVersion": "20D50",
+    "osRelease": "21.6.0",
+    "cpuType": 16777228,
+    "cpuSubtype": 0,
+    "ncpu": 2,
+    "physCpu": 2,
+    "logCpu": 4,
+    "screenPointW": 390.0,
+    "screenPointH": 844.0,
+    "scale": 3.0,
+    "diskTotal": 127000000000,
+    "diskFree": 60000000000,
+    "systemVerStr": "16.2",
+    "unameVer": "Darwin Kernel Version 21.6.0: Wed Jul 27 20:12:55 PDT 2022; root:xnu-8020.140.49~1/RELEASE_ARM64_T8101"
+}
