@@ -427,24 +427,28 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
     NSDictionary *keychainStatus = nil;
     if (keychainToken.length > 0) {
         NSArray<NSString *> *keychainParts = [keychainToken componentsSeparatedByString:@"-"];
-        if (keychainParts.count != 3 || keychainParts[0].length != 32 || keychainParts[1].length != 1 ||
+        if ((keychainParts.count != 3 && keychainParts.count != 4) || keychainParts[0].length != 32 || keychainParts[1].length != 1 ||
             (![keychainParts[1] isEqualToString:@"0"] && ![keychainParts[1] isEqualToString:@"1"]) ||
-            keychainParts[2].length > 9)
+            keychainParts[2].length > 9 || (keychainParts.count == 4 && keychainParts[3].length > 9))
             return @{ @"ok": @NO, @"error": @"Keychain 清理回报格式无效。" };
         NSCharacterSet *invalidRequestID = [[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"] invertedSet];
         NSCharacterSet *invalidCount = [NSCharacterSet.decimalDigitCharacterSet invertedSet];
         if ([keychainParts[0] rangeOfCharacterFromSet:invalidRequestID].location != NSNotFound ||
-            [keychainParts[2] rangeOfCharacterFromSet:invalidCount].location != NSNotFound)
+            [keychainParts[2] rangeOfCharacterFromSet:invalidCount].location != NSNotFound ||
+            (keychainParts.count == 4 && [keychainParts[3] rangeOfCharacterFromSet:invalidCount].location != NSNotFound))
             return @{ @"ok": @NO, @"error": @"Keychain 清理任务编号无效。" };
         unsigned long long matchedItemCount = strtoull(keychainParts[2].UTF8String, NULL, 10);
-        keychainStatus = @{
+        NSMutableDictionary *mutableKeychainStatus = [@{
             @"bundleIdentifier": bundleID,
             @"requestID": keychainParts[0],
             @"state": @"completed",
             @"success": @([keychainParts[1] isEqualToString:@"1"]),
             @"matchedItemCount": @(matchedItemCount),
             @"completedAt": [NSDate dateWithTimeIntervalSince1970:timestamp]
-        };
+        } mutableCopy];
+        if (keychainParts.count == 4)
+            mutableKeychainStatus[@"remainingItemCount"] = @(strtoull(keychainParts[3].UTF8String, NULL, 10));
+        keychainStatus = [mutableKeychainStatus autorelease];
     }
 
     struct passwd *mobile = getpwnam("mobile");

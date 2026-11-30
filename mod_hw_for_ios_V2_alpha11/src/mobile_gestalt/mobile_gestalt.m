@@ -546,9 +546,11 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
             NSString *requestID = gModHWKeychainCleanupStatus[@"requestID"];
             NSNumber *success = gModHWKeychainCleanupStatus[@"success"];
             NSNumber *matchedCount = gModHWKeychainCleanupStatus[@"matchedItemCount"];
+            NSNumber *remainingCount = gModHWKeychainCleanupStatus[@"remainingItemCount"];
             if (IsValidKeychainCleanupRequestID(requestID) && [success respondsToSelector:@selector(boolValue)])
-              keychainReport = [NSString stringWithFormat:@"%@-%d-%lu", requestID, [success boolValue],
-                  (unsigned long)([matchedCount respondsToSelector:@selector(unsignedIntegerValue)] ? [matchedCount unsignedIntegerValue] : 0)];
+              keychainReport = [NSString stringWithFormat:@"%@-%d-%lu-%lu", requestID, [success boolValue],
+                  (unsigned long)([matchedCount respondsToSelector:@selector(unsignedIntegerValue)] ? [matchedCount unsignedIntegerValue] : 0),
+                  (unsigned long)([remainingCount respondsToSelector:@selector(unsignedIntegerValue)] ? [remainingCount unsignedIntegerValue] : 0)];
           }
           NSString *target = [NSString stringWithFormat:
               @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTestsPending=%d&fieldTests=%@&keychain=%@",
@@ -1371,11 +1373,13 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
   return [value rangeOfCharacterFromSet:invalid].location == NSNotFound;
 }
 
-static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, NSUInteger matchedItemCount) {
+static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, NSUInteger matchedItemCount,
+                                          NSUInteger remainingItemCount) {
   if (!IsValidKeychainCleanupRequestID(requestID)) return;
   [gModHWKeychainCleanupStatus release];
   gModHWKeychainCleanupStatus = [[NSDictionary alloc] initWithObjectsAndKeys:
       requestID, @"requestID", @(success), @"success", @(matchedItemCount), @"matchedItemCount",
+      @(remainingItemCount), @"remainingItemCount",
       [NSDate date], @"completedAt", nil];
 }
 
@@ -1458,7 +1462,9 @@ static void ProcessPendingKeychainCleanup(void) {
             BOOL oldSuccess = [oldResult[@"success"] respondsToSelector:@selector(boolValue)] && [oldResult[@"success"] boolValue];
             NSUInteger oldCount = [oldResult[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [oldResult[@"matchedItemCount"] unsignedIntegerValue] : 0;
-            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldCount);
+            NSUInteger oldRemainingCount = [oldResult[@"remainingItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? [oldResult[@"remainingItemCount"] unsignedIntegerValue] : 0;
+            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldCount, oldRemainingCount);
           }
         }
       }
@@ -1475,6 +1481,7 @@ static void ProcessPendingKeychainCleanup(void) {
     NSMutableArray *itemResults = [NSMutableArray array];
     BOOL overallSuccess = YES;
     NSUInteger matchedItemCount = 0;
+    NSUInteger remainingItemCount = 0;
     NSString *applicationIdentifier = nil;
     NSString *failureReason = nil;
 
@@ -1502,14 +1509,20 @@ static void ProcessPendingKeychainCleanup(void) {
         BOOL countSucceeded = NO;
         NSUInteger classMatchCount = CountKeychainItems(query, &countSucceeded);
         OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-        BOOL okay = (status == errSecSuccess || status == errSecItemNotFound) && countSucceeded;
+        BOOL remainingCountSucceeded = NO;
+        NSUInteger classRemainingCount = CountKeychainItems(query, &remainingCountSucceeded);
+        BOOL okay = (status == errSecSuccess || status == errSecItemNotFound) && countSucceeded &&
+                    remainingCountSucceeded && classRemainingCount == 0;
         if (!okay) overallSuccess = NO;
-        if (okay && status == errSecSuccess) matchedItemCount += classMatchCount;
+        if (countSucceeded) matchedItemCount += classMatchCount;
+        if (remainingCountSucceeded) remainingItemCount += classRemainingCount;
         [itemResults addObject:@{
           @"class": entry[@"name"],
           @"status": @(status),
           @"matchedBeforeDelete": @(classMatchCount),
+          @"remainingAfterDelete": @(classRemainingCount),
           @"countQuerySucceeded": @(countSucceeded),
+          @"remainingCountQuerySucceeded": @(remainingCountSucceeded),
           @"success": @(okay)
         }];
       }
@@ -1520,6 +1533,7 @@ static void ProcessPendingKeychainCleanup(void) {
       @"requestID": requestID,
       @"success": @(overallSuccess),
       @"matchedItemCount": @(matchedItemCount),
+      @"remainingItemCount": @(remainingItemCount),
       @"applicationIdentifier": applicationIdentifier ?: @"",
       @"scope": @"private application-identifier group; local non-synchronizable items only",
       @"items": itemResults,
@@ -1534,7 +1548,7 @@ static void ProcessPendingKeychainCleanup(void) {
       unlink(requestPath.fileSystemRepresentation);
       // Mirror completion to Core so Root Helper does not need to enumerate
       // the protected Data/Application directory.
-      StoreKeychainCleanupCompletion(requestID, overallSuccess, matchedItemCount);
+      StoreKeychainCleanupCompletion(requestID, overallSuccess, matchedItemCount, remainingItemCount);
       NSLog(@"[mod_hw] Keychain cleanup %@ for %@ (private app-ID group only).",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {

@@ -1004,14 +1004,20 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
             BOOL success = [shared[@"success"] boolValue];
             NSUInteger matchedItemCount = [shared[@"matchedItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [shared[@"matchedItemCount"] unsignedIntegerValue] : 0;
+            NSNumber *remainingItemCount = [shared[@"remainingItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
+                ? shared[@"remainingItemCount"] : nil;
             NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
             NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
             formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
             formatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
             NSString *time = completedAt ? [formatter stringFromDate:completedAt] : @"未知";
-            NSString *summary = !success ? @"Keychain 清理失败" : (matchedItemCount > 0
-                ? [NSString stringWithFormat:@"Keychain 清理完成；清理前命中 %lu 条本机条目", (unsigned long)matchedItemCount]
-                : @"Keychain 任务完成，但目标私有组没有命中可删除的本机条目");
+            NSString *summary = remainingItemCount
+                ? [NSString stringWithFormat:@"Keychain %@；删除前命中 %lu 条，删除后复核剩余 %lu 条本机条目",
+                   (success && remainingItemCount.unsignedIntegerValue == 0) ? @"清理并复核成功" : @"清理未通过复核",
+                   (unsigned long)matchedItemCount, (unsigned long)remainingItemCount.unsignedIntegerValue]
+                : (!success ? @"Keychain 清理失败；旧版状态没有删除后复核数据" : (matchedItemCount > 0
+                    ? [NSString stringWithFormat:@"Keychain 清理请求完成；删除前命中 %lu 条，但旧版状态没有删除后复核数据", (unsigned long)matchedItemCount]
+                    : @"Keychain 任务完成，但目标私有组没有命中可删除的本机条目"));
             return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
                       @"output": [NSString stringWithFormat:@"%@。\n完成时间：%@\n范围：目标 App 私有 application-identifier 组中的本机条目；共享组、iCloud 同步项目、App Groups 及服务端数据不在此范围。若登录信息仍存在，需继续确认其存储位置。", summary, time] };
         }

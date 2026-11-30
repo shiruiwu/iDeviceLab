@@ -213,6 +213,8 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "HookProfileForBundleIdentifier" in helper_text and "@\"PhoneNumber\"" in helper_text and
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
       "fieldTestsPending" in helper_text and "自检正在后台运行" in helper_text and
+      "remainingAfterDelete" in gestalt_source and "classRemainingCount == 0" in gestalt_source and
+      "remainingItemCount" in helper_text and "删除后复核剩余" in helper_text and
       all(f'@"{field}"' in (ROOT / "core/main.m").read_text() for field in (
           "API.UIDevice.systemVersion", "API.NSProcessInfo.operatingSystemVersion",
           "sysctl.MIB.ProductType", "sysctl.MIB.HWModelStr", "sysctl.MIB.KERN_OSVERSION",
@@ -393,7 +395,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.25~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.26~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -512,7 +514,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.25~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.26~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and
