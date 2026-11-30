@@ -106,6 +106,52 @@ static BOOL SendAll(int fd, const void *bytes, size_t length) {
     return YES;
 }
 
+// Read the same authoritative mode value shown by the viewer. Reading the
+// preference file from inside a sandboxed app process can be denied by the
+// app's sandbox even when the mobile-owned file is present.
+static int ReadEnabledFromReportDaemon(void) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    struct timeval timeout = {0, 300000};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(38491);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(fd);
+        return -1;
+    }
+
+    static const char request[] =
+        "GET /mode HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    if (!SendAll(fd, request, sizeof(request) - 1)) {
+        close(fd);
+        return -1;
+    }
+    shutdown(fd, SHUT_WR);
+    char response[512] = {0};
+    size_t used = 0;
+    while (used + 1 < sizeof(response)) {
+        ssize_t received = recv(fd, response + used, sizeof(response) - used - 1, 0);
+        if (received < 0 && errno == EINTR) continue;
+        if (received <= 0) break;
+        used += (size_t)received;
+    }
+    close(fd);
+    response[used] = '\0';
+
+    char *body = strstr(response, "\r\n\r\n");
+    if (!body) return -1;
+    body += 4;
+    if (strstr(body, "\"enabled\":true")) return 1;
+    if (strstr(body, "\"enabled\":false")) return 0;
+    return -1;
+}
+
 /*
  * The target app is sandboxed. It cannot reliably write into /var/mobile/Library/Logs.
  * Send each event to the local-only report daemon; the daemon runs as mobile and owns
@@ -281,8 +327,13 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
-        NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
-        gEnabled = [config[@"enabled"] boolValue];
+        int serverMode = ReadEnabledFromReportDaemon();
+        if (serverMode >= 0) {
+            gEnabled = serverMode == 1;
+        } else {
+            NSDictionary *config = [NSDictionary dictionaryWithContentsOfFile:kConfig];
+            gEnabled = [config[@"enabled"] boolValue];
+        }
         %init(JBTObjC);
         %init;
         BOOL managerLoaded = IsProfileManagerLoaded();
