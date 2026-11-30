@@ -149,7 +149,7 @@ final class ReportModel: ObservableObject {
 struct ContentView: View {
     @StateObject private var model = ReportModel()
     private let rows: [(String, [String], String)] = [
-        ("文件路径检测", ["fileExistsAtPath", "access", "stat", "lstat", "fopen"], "folder"),
+        ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "attributesOfItemAtPath", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "realpath"], "folder"),
         ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
         ("URL Scheme 检测", ["canOpenURL"], "link"),
         ("环境变量检测", ["getenv"], "terminal"),

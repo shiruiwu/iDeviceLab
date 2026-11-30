@@ -6,6 +6,7 @@
 #import <sys/sysctl.h>
 #import <sys/types.h>
 #import <stdint.h>
+#import <fcntl.h>
 #import <sys/stat.h>
 #import <sys/socket.h>
 #import <sys/time.h>
@@ -239,6 +240,24 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     }
     return %orig;
 }
+- (NSArray<NSString *> *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
+    NSArray<NSString *> *contents = %orig;
+    if (![contents isKindOfClass:NSArray.class]) return contents;
+    NSMutableArray<NSString *> *visible = [NSMutableArray arrayWithCapacity:contents.count];
+    for (NSString *entry in contents) {
+        NSString *childPath = [path stringByAppendingPathComponent:entry];
+        if (ShouldHidePath(childPath, @"contentsOfDirectoryAtPath")) continue;
+        [visible addObject:entry];
+    }
+    return visible;
+}
+- (NSDictionary<NSFileAttributeKey, id> *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
+    if (ShouldHidePath(path, @"attributesOfItemAtPath")) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
+        return nil;
+    }
+    return %orig;
+}
 %end
 
 %hook UIApplication
@@ -271,6 +290,26 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %hookf(FILE *, fopen, const char *path, const char *mode) {
     NSString *value = StringFromPath(path);
     if (ShouldHidePath(value, @"fopen")) { errno = ENOENT; return NULL; }
+    return %orig;
+}
+%hookf(int, open, const char *path, int flags, mode_t mode) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"open")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(int, openat, int directoryFD, const char *path, int flags, mode_t mode) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"openat")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(ssize_t, readlink, const char *path, char *buffer, size_t bufferSize) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"readlink")) { errno = ENOENT; return -1; }
+    return %orig;
+}
+%hookf(char *, realpath, const char *path, char *resolvedPath) {
+    NSString *value = StringFromPath(path);
+    if (ShouldHidePath(value, @"realpath")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(const char *, getenv, const char *name) {
