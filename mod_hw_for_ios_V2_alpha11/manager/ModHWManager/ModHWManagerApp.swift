@@ -134,13 +134,10 @@ struct ContentView: View {
     @State private var operationRecords: [MaintenanceRecord] = []
     @State private var recordFilter = "全部"
     @State private var showingCleanupModule = false
-    @State private var showingBackupRestoreModule = false
 
     var body: some View {
         Group {
-            if showingBackupRestoreModule {
-                NavigationView { backupRestorePage }
-            } else if showingCleanupModule {
+            if showingCleanupModule {
                 NavigationView { cleanupPage }
             } else {
                 ProfileManagerView(
@@ -152,7 +149,6 @@ struct ContentView: View {
                         recordOperation(action, target: "改机管理", success: success, detail: detail)
                     },
                     onOpenCleanup: { showingCleanupModule = true },
-                    onOpenBackupRestore: { showingBackupRestoreModule = true }
                 )
             }
         }
@@ -301,7 +297,6 @@ struct ContentView: View {
                         Text("快捷入口").font(.caption).foregroundStyle(.white.opacity(0.72))
                     }
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        dashboardTile("备份与还原", detail: "创建、校验并恢复应用数据", icon: "externaldrive.badge.timemachine", color: .blue) { backupRestorePage }
                         dashboardTile("清理中心", detail: "指定应用本地数据清理", icon: "sparkles", color: .purple) { cleanupPage }
                         dashboardTile("改机管理", detail: "全局设备参数配置", icon: "slider.horizontal.3", color: .orange) {
                             ProfileManagerView(
@@ -464,135 +459,6 @@ struct ContentView: View {
             }
         }
         .navigationTitle("备份中心")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarColorScheme(.dark, for: .navigationBar)
-    }
-
-    private var backupRestorePage: some View {
-        BackupRestoreModule(
-            installedApps: installedApps,
-            backups: backups,
-            backupsStatus: backupsStatus,
-            helperPaired: helperPaired,
-            isBusy: maintenanceRunning,
-            result: maintenanceResult,
-            selectedBundleID: $maintenanceBundleID,
-            selectedArchive: $maintenanceArchiveName,
-            onRefresh: { fetchBackups() },
-            onBackup: { performMaintenance("backup") },
-            onVerify: { performMaintenance("verify") },
-            onRestore: { performMaintenance("restore") }
-        )
-        .task { fetchBackups() }
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button {
-                    showingBackupRestoreModule = false
-                } label: {
-                    Label("返回", systemImage: "chevron.left")
-                }
-            }
-        }
-    }
-
-        private var restoreCenterPage: some View {
-        ZStack {
-            managerBackground.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 16) {
-                    maintenanceHero(title: "一键还原", subtitle: "先校验备份，再安全恢复应用数据与配置", symbol: "arrow.counterclockwise", accent: .cyan)
-                    managerCard {
-                        VStack(alignment: .leading, spacing: 13) {
-                            Text("选择备份文件").font(.headline)
-                            appTargetPicker
-                            TextField("备份文件名", text: $maintenanceArchiveName)
-                                .font(.footnote.monospaced())
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                            Button("验证备份完整性") { performMaintenance("verify") }
-                                .buttonStyle(.bordered)
-                                .frame(maxWidth: .infinity)
-                                .disabled(!helperPaired || maintenanceRunning || maintenanceArchiveName.isEmpty)
-                            Button("开始还原") {
-                                pendingMaintenanceAction = "restore"
-                                showMaintenanceConfirmation = true
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
-                            .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty || maintenanceArchiveName.isEmpty)
-                            Text("还原前会再次验证备份，并创建当前应用容器回滚快照。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    managerCard {
-                        VStack(alignment: .leading, spacing: 11) {
-                            Text("全局与分应用配置").font(.headline)
-                            Text("校验配置归档 SHA-256 与内部路径，并保留还原前快照。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                            Button("还原最近一次 Hook 配置备份") {
-                                pendingMaintenanceAction = "config-restore"
-                                showMaintenanceConfirmation = true
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .frame(maxWidth: .infinity)
-                            .disabled(!helperPaired || maintenanceRunning)
-                        }
-                    }
-                    managerCard {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("可用应用数据备份").font(.headline)
-                            if backups.isEmpty {
-                                Text(backupsStatus).font(.footnote).foregroundStyle(.secondary)
-                            } else {
-                                ForEach(backups.filter { maintenanceBundleID.isEmpty || $0.bundleIdentifier == maintenanceBundleID }) { backup in
-                                    Button {
-                                        maintenanceBundleID = backup.bundleIdentifier
-                                        maintenanceArchiveName = backup.archive
-                                    } label: {
-                                        HStack(spacing: 10) {
-                                            Image(systemName: "externaldrive.fill").foregroundStyle(.blue)
-                                            VStack(alignment: .leading, spacing: 4) {
-                                                Text(backup.bundleIdentifier).font(.subheadline.weight(.semibold))
-                                                Text(backup.archive).font(.caption.monospaced())
-                                                Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: backup.sizeBytes), countStyle: .file))
-                                                    .font(.caption).foregroundStyle(.secondary)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                                        }
-                                        .foregroundStyle(.primary)
-                                    }
-                                    Divider()
-                                }
-                            }
-                            Button("刷新备份列表") { fetchBackups() }.font(.caption)
-                        }
-                    }
-                    if !maintenanceResult.isEmpty {
-                        managerCard {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("执行结果").font(.headline)
-                                Text(maintenanceResult).font(.footnote.monospaced()).textSelection(.enabled)
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-            }
-        }
-        .confirmationDialog("确认执行配置还原", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
-            if pendingMaintenanceAction == "restore" {
-                Button("确认还原应用数据", role: .destructive) { performMaintenance("restore") }
-            } else if pendingMaintenanceAction == "config-restore" {
-                Button("确认还原全局与分应用配置", role: .destructive) { performMaintenance("config-restore") }
-            }
-            Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
-        } message: {
-            Text(pendingMaintenanceAction == "config-restore"
-                 ? "将恢复最近一次全局与分应用 Hook 配置备份，并保留还原前快照。"
-                 : "还原前会再次验证备份，并创建当前应用容器回滚快照。")
-        }
-        .navigationTitle("还原中心")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
     }
@@ -1002,53 +868,13 @@ struct ContentView: View {
                     .font(.footnote.monospaced())
                 Button("刷新应用清单") { fetchInstalledApps() }
             }
-            Section("备份与校验") {
-                HStack {
-                    Text(backupsStatus).font(.footnote).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("刷新") { fetchBackups() }
-                }
-                if backups.isEmpty {
-                    Text("尚无可识别的备份，或备份目录尚未创建。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                } else {
-                    ForEach(backups) { backup in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(backup.bundleIdentifier).font(.subheadline.weight(.semibold))
-                            Text(backup.archive).font(.caption.monospaced()).textSelection(.enabled)
-                            HStack {
-                                Text(backup.createdAt)
-                                Spacer()
-                                Text(ByteCountFormatter.string(fromByteCount: Int64(clamping: backup.sizeBytes), countStyle: .file))
-                            }.font(.caption).foregroundStyle(.secondary)
-                            Text("SHA-256：\(backup.sha256)")
-                                .font(.caption2.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                            Button("填入校验文件名") { maintenanceArchiveName = backup.archive }
-                                .font(.caption)
-                        }
-                    }
-                }
-                TextField("备份文件名（用于校验或还原）", text: $maintenanceArchiveName)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .font(.footnote.monospaced())
-                Button(maintenanceRunning ? "正在执行…" : "直接备份所选应用") { performMaintenance("backup") }
-                    .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button(maintenanceRunning ? "正在执行…" : "直接验证备份完整性") { performMaintenance("verify") }
-                    .disabled(!helperPaired || maintenanceRunning || maintenanceArchiveName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            Section("还原与清理") {
-                Button("还原指定应用") {
-                    pendingMaintenanceAction = "restore"
-                    showMaintenanceConfirmation = true
-                }
-                .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty || maintenanceArchiveName.isEmpty)
+            Section("清理") {
                 Button("清理指定应用") {
                     pendingMaintenanceAction = "clean"
                     showMaintenanceConfirmation = true
                 }
                 .disabled(!helperPaired || maintenanceRunning || maintenanceBundleID.isEmpty)
-                Text("还原前会先校验所选备份；还原脚本保留回滚快照。清理脚本直接删除目标容器数据，不创建备份。")
+                Text("清理脚本直接删除目标容器数据，不创建备份或回滚快照。")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if maintenanceRunning || !maintenanceResult.isEmpty {
@@ -1058,14 +884,7 @@ struct ContentView: View {
                         .font(.footnote.monospaced()).textSelection(.enabled)
                 }
             }
-            Section("配置备份与诊断") {
-                Button("直接备份配置") { performMaintenance("config-backup") }
-                    .disabled(!helperPaired || maintenanceRunning)
-                Button("还原最近一次有效配置备份") {
-                    pendingMaintenanceAction = "config-restore"
-                    showMaintenanceConfirmation = true
-                }
-                .disabled(!helperPaired || maintenanceRunning)
+            Section("诊断与自检") {
                 Button("诊断配置文件") { performMaintenance("diagnose-config") }
                     .disabled(!helperPaired || maintenanceRunning)
                 Button("诊断所选应用的 Keychain 权限声明") { performMaintenance("keychain-diagnose") }
@@ -1076,22 +895,18 @@ struct ContentView: View {
                     .disabled(!helperPaired || maintenanceRunning)
                 Button("运行 iPhone 12 / iOS 16.2 最终验收") { performMaintenance("acceptance-iphone12") }
                     .disabled(!helperPaired || maintenanceRunning)
-                Text("最终验收只检查机型、系统版本、安装包、Root Helper 配对和只读自检，不执行备份、还原或清理。配置还原会先保留当前配置快照；Keychain 诊断仅读取签名 Entitlements。")
+                Text("最终验收只检查机型、系统版本、安装包、Root Helper 配对和只读自检；Keychain 诊断仅读取签名 Entitlements。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
         .confirmationDialog("确认执行破坏性操作", isPresented: $showMaintenanceConfirmation, titleVisibility: .visible) {
-            Button("确认还原应用", role: .destructive) { performMaintenance("restore") }
-                .disabled(pendingMaintenanceAction != "restore")
             Button("确认清理应用", role: .destructive) { performMaintenance("clean") }
                 .disabled(pendingMaintenanceAction != "clean")
-            Button("确认还原配置", role: .destructive) { performMaintenance("config-restore") }
-                .disabled(pendingMaintenanceAction != "config-restore")
             Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
         } message: {
-            Text("此操作会改变所选应用或配置数据。请确认目标和备份状态无误。")
+            Text("清理会直接删除所选 App 容器中的本地数据。请确认目标 App。")
         }
-        .navigationTitle("备份与维护")
+        .navigationTitle("应用维护")
     }
 
     private var diagnosticsPage: some View {
