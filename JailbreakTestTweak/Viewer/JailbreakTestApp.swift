@@ -1,5 +1,6 @@
 import SwiftUI
 import Foundation
+import UIKit
 
 struct JBTEvent: Codable, Identifiable {
     let time: Double
@@ -23,6 +24,7 @@ final class ReportModel: ObservableObject {
     @Published var loading = false
     @Published var hooksEnabled = false
     @Published var modeMessage: String?
+    @Published var exportError: String?
 
     private let endpoint = URL(string: "http://127.0.0.1:38491/report")!
     private let modeEndpoint = URL(string: "http://127.0.0.1:38491/mode")!
@@ -127,13 +129,23 @@ final class ReportModel: ObservableObject {
         }
     }
 
-    var exportURL: URL? {
-        guard let report, let data = try? JSONEncoder().encode(report) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("JailbreakTest-report.json")
+    func makeExportURL() -> URL? {
+        guard let report else {
+            exportError = "当前没有诊断报告可导出。先启动目标 App 并触发检测。"
+            return nil
+        }
         do {
+            let data = try JSONEncoder().encode(report)
+            let directory = FileManager.default.temporaryDirectory
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let url = directory.appendingPathComponent("JBT-diagnostic-report.json")
             try data.write(to: url, options: .atomic)
+            exportError = nil
             return url
-        } catch { return nil }
+        } catch {
+            exportError = "报告文件生成失败：\(error.localizedDescription)"
+            return nil
+        }
     }
 
     func count(_ kinds: [String]) -> Int {
@@ -157,6 +169,8 @@ final class ReportModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = ReportModel()
+    @State private var exportURL: URL?
+    @State private var showingShareSheet = false
     private let rows: [(String, [String], String)] = [
         ("文件路径检测", ["fileExistsAtPath", "contentsOfDirectoryAtPath", "attributesOfItemAtPath", "access", "stat", "lstat", "fopen", "open", "openat", "readlink", "realpath"], "folder"),
         ("动态库检测", ["dyld_image", "dyld_image_count"], "cpu"),
@@ -205,6 +219,17 @@ struct ContentView: View {
                     }
                 }
                 Section("检测统计") {
+                    Button {
+                        if let url = model.makeExportURL() {
+                            exportURL = url
+                            showingShareSheet = true
+                        }
+                    } label: {
+                        Label("导出诊断报告", systemImage: "square.and.arrow.up")
+                    }
+                    if let exportError = model.exportError {
+                        Text(exportError).font(.footnote).foregroundStyle(.orange)
+                    }
                     HStack {
                         Label("总记录", systemImage: "chart.bar")
                         Spacer()
@@ -232,11 +257,6 @@ struct ContentView: View {
                     }
                     Text("探测命中表示目标调用过相关接口；“已模拟返回”表示 JBT 已对该次调用返回模拟结果，不表示目标实际检测成功。记录会保留以便诊断。")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if let url = model.exportURL {
-                        ShareLink(item: url) {
-                            Label("导出诊断报告", systemImage: "square.and.arrow.up")
-                        }
-                    }
                 }
                 Section("最近记录") {
                     let events = Array((model.report?.events ?? []).suffix(30).reversed())
@@ -278,8 +298,29 @@ struct ContentView: View {
                 }
             }
             .refreshable { await model.refresh() }
+            .sheet(isPresented: $showingShareSheet, onDismiss: { exportURL = nil }) {
+                if let exportURL {
+                    ActivityView(activityItems: [exportURL])
+                }
+            }
         }
     }
+}
+
+private struct ActivityView: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = controller.view
+            popover.sourceRect = CGRect(x: controller.view.bounds.midX, y: controller.view.bounds.midY, width: 0, height: 0)
+            popover.permittedArrowDirections = []
+        }
+        return controller
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 @main
