@@ -28,8 +28,21 @@ final class ReportModel: ObservableObject {
     private let modeEndpoint = URL(string: "http://127.0.0.1:38491/mode")!
     private let clearEndpoint = URL(string: "http://127.0.0.1:38491/clear")!
 
-    var isInjected: Bool {
+    var hasModuleEvent: Bool {
         report?.events?.contains(where: { $0.kind == "module" }) ?? false
+    }
+    var hasHookActivity: Bool {
+        !(report?.events?.isEmpty ?? true)
+    }
+    var hookStatusText: String {
+        if hasModuleEvent { return "目标进程 Hook 加载报告已收到" }
+        if hasHookActivity { return "已收到 Hook 活动记录（加载记录已滚出最近列表）" }
+        return "等待目标 App 上报"
+    }
+    var hookStatusColor: Color {
+        if hasModuleEvent { return .green }
+        if hasHookActivity { return .blue }
+        return .orange
     }
     var hitCount: Int {
         report?.events?.filter {
@@ -115,7 +128,10 @@ final class ReportModel: ObservableObject {
     }
 
     func count(_ kinds: [String]) -> Int {
-        report?.events?.filter { kinds.contains($0.kind) }.count ?? 0
+        let events = report?.events ?? []
+        let matches = events.filter { kinds.contains($0.kind) }.count
+        if kinds == ["module"] && matches == 0 && !events.isEmpty { return 1 }
+        return matches
     }
     func actionText(_ action: String) -> String {
         if action.hasPrefix("simulated") { return "已模拟隐藏" }
@@ -150,11 +166,13 @@ struct ContentView: View {
                         Text("目标 Bundle ID").font(.caption).foregroundStyle(.secondary)
                         Text("com.kuaishou.nebula").font(.system(.subheadline, design: .monospaced))
                         HStack(spacing: 8) {
-                            Circle().fill(model.isInjected ? .green : .orange).frame(width: 9, height: 9)
-                            Text(model.isInjected ? "目标进程 Hook 已加载" : "等待目标 App 启动并加载 Hook")
-                                .font(.subheadline.weight(.medium))
+                            Circle().fill(model.hookStatusColor).frame(width: 9, height: 9)
+                            Text(model.hookStatusText).font(.subheadline.weight(.medium))
                         }.padding(.top, 5)
                         Text(model.modeTitle).font(.caption).foregroundStyle(.secondary)
+                        if let error = model.error {
+                            Text(error).font(.footnote).foregroundStyle(.orange).padding(.top, 2)
+                        }
                     }.padding(.vertical, 5)
                 }
                 Section("测试模式") {
@@ -208,9 +226,6 @@ struct ContentView: View {
                             }.padding(.vertical, 3)
                         }
                     }
-                }
-                if let error = model.error {
-                    Section { Text(error).foregroundStyle(.orange).font(.footnote) }
                 }
             }
             .navigationTitle("检测诊断")

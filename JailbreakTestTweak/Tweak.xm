@@ -18,6 +18,7 @@
 static NSString * const kTarget = @"com.kuaishou.nebula";
 static NSString * const kConfig = @"/var/mobile/Library/Preferences/com.idevelab.jailbreaktesttweak.plist";
 static BOOL gEnabled = NO;
+static BOOL gManagerLoaded = NO;
 static __thread BOOL gWriting = NO;
 static uint32_t gLastImageCount = UINT32_MAX;
 
@@ -30,12 +31,20 @@ static BOOL MatchPath(NSString *path) {
         [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.profiles/" options:NSCaseInsensitiveSearch].location != NSNotFound) {
         return NO;
     }
+    // The profile manager resolves Substrate symbols during its constructor.
+    // Keep its runtime visible to MSGetImageByName/dlsym when both tweaks load.
+    if (gManagerLoaded &&
+        ([path rangeOfString:@"CydiaSubstrate.framework" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+         [path rangeOfString:@"/usr/lib/libsubstrate" options:NSCaseInsensitiveSearch].location != NSNotFound)) {
+        return NO;
+    }
     NSArray<NSString *> *markers = @[
         @"/Applications/Cydia.app", @"/Applications/Sileo.app",
         @"/Applications/Zebra.app", @"/Applications/Filza.app",
-        @"/Library/MobileSubstrate/", @"/usr/lib/libsubstrate",
+        @"/JailbreakTestTweak.dylib", @"/MobileSubstrate.dylib",
+        @"/usr/lib/libsubstrate",
         @"/usr/lib/libhooker", @"/usr/lib/substitute",
-        @"/usr/lib/TweakInject", @"/var/jb/",
+        @"/usr/lib/TweakInject",
         @"/private/var/stash/", @"/usr/bin/ssh",
         @"/usr/sbin/sshd", @"/etc/apt/", @"/var/lib/dpkg/"
     ];
@@ -327,6 +336,9 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 %ctor {
     @autoreleasepool {
         if (![[[NSBundle mainBundle] bundleIdentifier] isEqualToString:kTarget]) return;
+        // Detect before installing our dyld hooks so the manager can keep its
+        // substrate runtime visible throughout its own initialization.
+        gManagerLoaded = IsProfileManagerLoaded();
         int serverMode = ReadEnabledFromReportDaemon();
         if (serverMode >= 0) {
             gEnabled = serverMode == 1;
@@ -336,8 +348,7 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
         }
         %init(JBTObjC);
         %init;
-        BOOL managerLoaded = IsProfileManagerLoaded();
-        Record(@"module", @"JailbreakTestTweak", managerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
-        if (managerLoaded) NSLog(@"[JBT] Profile manager detected; JBT hooks remain active with manager paths exempted.");
+        Record(@"module", @"JailbreakTestTweak", gManagerLoaded ? @"profile-manager-coexist-hooks-active" : (gEnabled ? @"test-hooks-enabled" : @"observe-only"));
+        if (gManagerLoaded) NSLog(@"[JBT] Profile manager detected; JBT uses narrow path hiding and preserves its Substrate runtime.");
     }
 }

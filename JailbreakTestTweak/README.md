@@ -6,7 +6,7 @@
 - 默认模式：观察模式，只记录检测命中，不改变目标 App 的检测结果
 - 诊断页面通过 127.0.0.1 本机回环接口读取报告；Hook 事件由目标进程发送给本机报告服务保存，避免目标 App 沙盒无法写入系统日志目录
 - 本地报告服务只绑定回环地址，不监听局域网网卡
-- 与配置管理器共存时，JBT 保持自身 hooks 工作，但不会隐藏管理器 dylib 和配置路径；管理器源码无需修改
+- 共存测试模式避免整片隐藏 `/var/jb/` 与 `/Library/MobileSubstrate/`，并保留管理器配置、dylib 和 Substrate runtime；管理器源码无需修改
 - 报告服务由 rootless LaunchDaemon 启动；启动诊断写入 `/var/mobile/Library/Logs/JailbreakTestTweak/install.log`
 - 模拟模式优先从本机报告服务读取，避免目标 App 沙盒无法读取偏好文件造成界面与 Hook 状态不一致
 
