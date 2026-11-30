@@ -9,7 +9,7 @@ mkdir -p "$PKG/DEBIAN" "$PKG/var/jb/usr/bin" "$OUT"
 cat > "$PKG/DEBIAN/control" <<'EOF'
 Package: com.modhw.ios.diagnostics
 Name: mod_hw_for_ios V2 Config Tools
-Version: 2.0.0~final6
+Version: 2.0.0~final7
 Architecture: iphoneos-arm64
 Description: Rootless config diagnostics, config backup/restore, app-container backup and restore tools, and direct destructive app-container cleanup.
 Maintainer: mod_hw_for_ios contributors
