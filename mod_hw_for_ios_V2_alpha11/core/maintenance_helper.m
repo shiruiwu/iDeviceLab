@@ -5,6 +5,8 @@
 #include <sys/un.h>
 #include <sys/stat.h>
 #include <dlfcn.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <sys/sysctl.h>
 #include <pwd.h>
 #include <unistd.h>
@@ -773,50 +775,51 @@ static BOOL AddBundleToSubstrateFilter(NSString *bundleID, NSString **message) {
 }
 
 static NSString *FindUniqueAppContainer(NSString *bundleID, NSString **diagnostic) {
-    NSString *root = @"/var/mobile/Containers/Data/Application";
-    BOOL isDirectory = NO;
-    if (![NSFileManager.defaultManager fileExistsAtPath:root isDirectory:&isDirectory] || !isDirectory) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"App 数据容器根目录不存在或不可访问：%@。", root];
+    // Do not enumerate Data/Application: current iOS sandbox rules can deny
+    // that listing even to a root launch daemon. Resolve only the requested,
+    // already-existing bundle through MobileContainerManager.
+    const char *framework = "/System/Library/PrivateFrameworks/MobileContainerManager.framework/MobileContainerManager";
+    void *handle = dlopen(framework, RTLD_NOW | RTLD_LOCAL);
+    Class containerClass = objc_getClass("MCMAppDataContainer");
+    SEL lookup = sel_registerName("containerWithIdentifier:createIfNecessary:existed:error:");
+    if (!handle || !containerClass || ![containerClass respondsToSelector:lookup]) {
+        const char *loadError = dlerror();
+        NSString *reason = loadError ? [NSString stringWithUTF8String:loadError] : @"MCMAppDataContainer 未加载";
+        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"MobileContainerManager 查询接口不可用：%@。", reason ?: @"未知错误"];
         return nil;
     }
-    NSError *listError = nil;
-    NSArray *entries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:&listError];
-    if (![entries isKindOfClass:NSArray.class]) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"无法枚举 App 数据容器：%@。", listError.localizedDescription ?: @"未知错误"];
+
+    BOOL existed = NO;
+    NSError *lookupError = nil;
+    id (*lookupContainer)(id, SEL, id, BOOL, BOOL *, NSError **) = (void *)objc_msgSend;
+    id containerObject = lookupContainer(containerClass, lookup, bundleID, NO, &existed, &lookupError);
+    NSURL *(*readURL)(id, SEL) = (void *)objc_msgSend;
+    NSURL *url = [containerObject respondsToSelector:@selector(url)] ? readURL(containerObject, @selector(url)) : nil;
+    NSString *path = url.isFileURL ? url.URLByStandardizingPath.path : nil;
+    NSString *root = @"/var/mobile/Containers/Data/Application/";
+    NSString *privateRoot = @"/private/var/mobile/Containers/Data/Application/";
+    NSString *privatePrefix = @"/private";
+    if ([path hasPrefix:privateRoot]) path = [path substringFromIndex:privatePrefix.length];
+    if (!containerObject || !existed || ![path isKindOfClass:NSString.class] || ![path hasPrefix:root]) {
+        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"MCM 未返回目标 App 已存在的数据容器：%@。", lookupError.localizedDescription ?: @"请确认目标 App 已安装并启动过"];
         return nil;
     }
-    NSString *match = nil;
-    NSMutableArray<NSString *> *matches = [NSMutableArray array];
-    NSUInteger metadataCount = 0;
-    for (NSString *entry in entries) {
-        if (![entry isKindOfClass:NSString.class] || [entry hasPrefix:@"."] ||
-            [entry containsString:@"/"] || [entry containsString:@".."]) continue;
-        NSString *container = [root stringByAppendingPathComponent:entry];
-        struct stat containerStat;
-        if (lstat(container.fileSystemRepresentation, &containerStat) != 0 ||
-            !S_ISDIR(containerStat.st_mode)) continue;
-        NSString *metadataPath = [container stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
-        struct stat metadataStat;
-        if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 ||
-            !S_ISREG(metadataStat.st_mode)) continue;
-        metadataCount++;
-        NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
-        id identifier = metadata[@"MCMMetadataIdentifier"];
-        if ([identifier isKindOfClass:NSString.class] && [identifier isEqualToString:bundleID]) {
-            match = container;
-            [matches addObject:entry];
-        }
+
+    struct stat containerStat, metadataStat;
+    NSString *metadataPath = [path stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+    if (lstat(path.fileSystemRepresentation, &containerStat) != 0 || !S_ISDIR(containerStat.st_mode) ||
+        lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 || !S_ISREG(metadataStat.st_mode)) {
+        if (diagnostic) *diagnostic = @"MCM 返回的目标目录或容器注册信息不可安全读取。";
+        return nil;
     }
-    if (matches.count == 1) {
-        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"唯一匹配到目标 App 数据容器：%@。", matches.firstObject];
-        return match;
+    NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
+    id identifier = metadata[@"MCMMetadataIdentifier"];
+    if (![identifier isKindOfClass:NSString.class] || ![identifier isEqualToString:bundleID]) {
+        if (diagnostic) *diagnostic = @"目标容器注册 Bundle ID 与请求不一致；为安全起见未执行操作。";
+        return nil;
     }
-    if (diagnostic) {
-        *diagnostic = [NSString stringWithFormat:@"目标 Bundle ID：%@；匹配到 %lu 个容器（必须恰好 1 个）；已扫描 %lu 个带 MCM 元数据的容器。匹配目录：%@。请确认目标 App 已安装并至少启动过一次；不会在多匹配时擅自选择。",
-                       bundleID, (unsigned long)matches.count, (unsigned long)metadataCount,
-                       matches.count ? [matches componentsJoinedByString:@", "] : @"无"];
-    }
-    return nil;
+    if (diagnostic) *diagnostic = [NSString stringWithFormat:@"MCM 已验证目标 App 容器：%@。", path.lastPathComponent];
+    return path;
 }
 
 static NSString *FindUniqueInstalledAppExecutable(NSString *bundleID, NSString **diagnostic) {

@@ -84,7 +84,8 @@ if helper_source.is_file():
           'stringByAppendingPathComponent:@"usr/bin/sh"' in helper_text and "setenv(\"PATH\"" in helper_text and
           "strerror(savedError)" in helper_text and "300.0" in helper_text and "kOutputLimit = 65536" in helper_text and
           "FindUniqueAppContainer(NSString *bundleID, NSString **diagnostic)" in helper_text and
-          "metadataCount" in helper_text,
+          "MCMAppDataContainer" in helper_text and "containerWithIdentifier:createIfNecessary:existed:error:" in helper_text and
+          "MCMMetadataIdentifier" in helper_text and "metadataCount" not in helper_text,
           "Root Helper checks peer UID/PID and pinned code signature, runs bounded fixed tools, and caps execution/output")
     check(all(token in helper_text for token in (
           '@"backup"', '@"verify"', '@"restore"', '@"clean"', '@"apply-profile"',
@@ -171,6 +172,9 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "FetchHookProfileFromHelper" in gestalt_source and '"hook-profile"' in gestalt_source and
       "PrepareHookProfile" in gestalt_source and
       "RunHookFieldSelfTest" in gestalt_source and "CFEqual(actual" in gestalt_source and
+      "dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY" in gestalt_source and
+      gestalt_source.index('WriteModHWRuntimeStatus(@"hooks-initialized");', gestalt_source.index("__attribute__((__constructor__))")) <
+      gestalt_source.index("dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY", gestalt_source.index("__attribute__((__constructor__))")) and
       "hook_operating_system_version_apis" in gestalt_source and
       "replace_UIDeviceSystemVersion" in gestalt_source and
       "replace_NSProcessInfoOperatingSystemVersion" in gestalt_source and
@@ -379,7 +383,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.22~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.23~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -388,6 +392,8 @@ check(core_package_builder_path.is_file() and
       'xcrun --sdk iphoneos clang' in core_package_builder and
       'var/jb/usr/libexec/idevelab-core' in core_package_builder and
       'var/jb/usr/bin/mod-hw-maintenance-helper' in core_package_builder and
+          'ldid -S"$ROOT/core/maintenance-helper.entitlements.plist" "$HELPER_BINARY"' in core_package_builder and
+          'com.apple.private.security.storage.AppDataContainers' in core_package_builder and
       'var/jb/Library/LaunchDaemons/com.idevelab.maintenance.alpha11.plist' in core_package_builder and
       'ldid -S "$binary"' in core_package_builder and
       'var/jb/Library/LaunchDaemons/com.idevelab.core.alpha11.plist' in core_package_builder and
@@ -395,6 +401,13 @@ check(core_package_builder_path.is_file() and
       'core/layout/DEBIAN/prerm' in core_package_builder and
       'idevelab-core-alpha11.deb' in core_package_builder,
       "Core builder compiles and packages the rootless daemon, launchd plist, and lifecycle hooks")
+helper_entitlements = ROOT / "core/maintenance-helper.entitlements.plist"
+if helper_entitlements.is_file():
+    helper_entitlement_values = plistlib.loads(helper_entitlements.read_bytes())
+    check(helper_entitlement_values == {
+          "com.apple.private.MobileContainerManager.allowed": True,
+          "com.apple.private.security.storage.AppDataContainers": True},
+          "Maintenance Helper receives only the two container-specific entitlements needed for MCM lookup and data-container access")
 postinst = ROOT / "core/layout/DEBIAN/postinst"
 prerm = ROOT / "core/layout/DEBIAN/prerm"
 if postinst.is_file() and prerm.is_file():
@@ -489,7 +502,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.22~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.23~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

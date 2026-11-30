@@ -67,6 +67,7 @@ static void *MGSymbolCallable(void *pointer) {
 #include <Foundation/NSData.h>
 #include <CoreFoundation/CFData.h>
 #include <Foundation/Foundation.h>
+#include <dispatch/dispatch.h>
 #include "mobile_gestalt/mobile_gestalt.h"
 #include "captain_hook/CaptainHook.h"
 #include "cydia_substrate_hook/HookUtil.h"
@@ -1904,8 +1905,17 @@ __attribute__((__constructor__)) static void _MSInitialize(void) {
   CTMobileEquipmentInfo_setMEID();
   HOOK_IDFA();
   HOOK_IDFV();
-  gModHWFieldTests = RunHookFieldSelfTest();
+  // Publish a current-PID Hook report as soon as installation is complete.
+  // The field probes include CoreLocation, IDFA and reachability calls; doing
+  // them inside dyld's constructor stalls the target app's launch thread.
+  gModHWFieldTests = @{};
   WriteModHWRuntimeStatus(@"hooks-initialized");
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    @autoreleasepool {
+      gModHWFieldTests = RunHookFieldSelfTest();
+      WriteModHWRuntimeStatus(@"hooks-initialized");
+    }
+  });
 }
 //////////////////////////////////////////////////////////
 //CoreTelephony
