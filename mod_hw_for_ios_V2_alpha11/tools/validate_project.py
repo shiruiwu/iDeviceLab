@@ -217,6 +217,10 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "CurrentApplicationKeychainGroups" in gestalt_source and "ClearDeclaredAppGroupContainers" in gestalt_source and
       "remainingItemCount" in helper_text and "删除后复核剩余" in helper_text and
       "全部 Keychain 访问组本机条目和 App Group 容器" in helper_text and
+      "containerURLForSecurityApplicationGroupIdentifier:" in gestalt_source and
+      "stringByDeletingLastPathComponent" in gestalt_source and
+      "metadataIdentifiesDifferentGroup" in gestalt_source and
+      "entitlement-scoped URL" in gestalt_source and
       all(f'@"{field}"' in (ROOT / "core/main.m").read_text() for field in (
           "API.UIDevice.systemVersion", "API.NSProcessInfo.operatingSystemVersion",
           "sysctl.MIB.ProductType", "sysctl.MIB.HWModelStr", "sysctl.MIB.KERN_OSVERSION",
@@ -397,7 +401,7 @@ check((ROOT / "core/layout/DEBIAN/postrm").is_file() and
       "Core package has a helper shutdown and IPC cleanup post-removal hook")
 unified_builder_path = ROOT / "scripts/build-unified-deb.sh"
 unified_builder = unified_builder_path.read_text() if unified_builder_path.is_file() else ""
-check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.29~alpha11' in unified_builder,
+check(unified_builder_path.is_file() and "dpkg-deb --build --root-owner-group" in unified_builder and "com.idevelab.fullsuite.alpha11" in unified_builder and "mod_hw_for_ios_V2_FULL_SUITE_ALPHA11.deb" in unified_builder and 'Version \'0.3.22~alpha11\'' in unified_builder and 'Version: 2.0.30~alpha11' in unified_builder,
       "A self-contained unified Rootless DEB combines original tweak, diagnostics, Core, and Helper payloads")
 check("bash scripts/build-unified-deb.sh" in theos_workflow and "FULL_PACKAGE" in theos_workflow,
       "Theos workflow builds and verifies the unified full-suite DEB")
@@ -516,7 +520,7 @@ check("com.idevelab.maintenance.alpha11" in selftest.read_text() and
 
 acceptance_script = ROOT / "scripts/acceptance-iphone12.sh"
 check(acceptance_script.is_file() and "com.idevelab.fullsuite.alpha11" in acceptance_script.read_text() and
-      "2.0.29~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
+      "2.0.30~alpha11|iphoneos-arm64" in acceptance_script.read_text() and
       "APP_COUNT" in acceptance_script.read_text() and "CFBundleVersion" in acceptance_script.read_text() and
       "NSAllowsLocalNetworking" in acceptance_script.read_text() and "MinimumOSVersion" in acceptance_script.read_text() and
       "test ! -L" in acceptance_script.read_text() and "CFBundleExecutable" in acceptance_script.read_text() and

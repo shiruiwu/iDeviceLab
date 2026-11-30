@@ -1547,25 +1547,47 @@ static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInte
       continue;
     }
     NSString *safePath = [NSString stringWithUTF8String:resolvedPath];
-    if (![safePath hasPrefix:rootPrefix]) {
+    NSString *resolvedRootPath = [NSString stringWithUTF8String:resolvedRoot];
+    if (![safePath hasPrefix:rootPrefix] ||
+        ![[safePath stringByDeletingLastPathComponent] isEqualToString:resolvedRootPath]) {
       success = NO; remainingGroups++;
       if (failureReason && !*failureReason)
         *failureReason = [NSString stringWithFormat:@"App Group %@ 的容器路径超出系统共享容器目录。", group];
       continue;
     }
-    NSString *metadataPath = [safePath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
-    struct stat metadataStat;
-    NSDictionary *metadata = [NSDictionary dictionaryWithContentsOfFile:metadataPath];
-    id registeredIdentifierValue = metadata[@"MCMMetadataIdentifier"];
-    NSString *registeredIdentifier = [registeredIdentifierValue isKindOfClass:NSString.class]
-        ? registeredIdentifierValue : @"<缺失或类型异常>";
-    if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 || !S_ISREG(metadataStat.st_mode) ||
-        S_ISLNK(metadataStat.st_mode) || ![registeredIdentifierValue isKindOfClass:NSString.class] ||
-        ![registeredIdentifier isEqualToString:group]) {
+    struct stat containerStat;
+    if (lstat(safePath.fileSystemRepresentation, &containerStat) != 0 ||
+        !S_ISDIR(containerStat.st_mode) || S_ISLNK(containerStat.st_mode)) {
       success = NO; remainingGroups++;
       if (failureReason && !*failureReason)
-        *failureReason = [NSString stringWithFormat:@"App Group %@ 容器 MCMMetadataIdentifier 为 %@，与签名声明不符。",
-                          group, [registeredIdentifier substringToIndex:MIN(registeredIdentifier.length, 180)]];
+        *failureReason = [NSString stringWithFormat:@"App Group %@ 的系统返回路径不是普通容器目录。", group];
+      continue;
+    }
+    NSString *metadataPath = [safePath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
+    struct stat metadataStat;
+    int metadataStatus = lstat(metadataPath.fileSystemRepresentation, &metadataStat);
+    int metadataError = metadataStatus == 0 ? 0 : errno;
+    NSDictionary *metadata = metadataStatus == 0 && S_ISREG(metadataStat.st_mode) && !S_ISLNK(metadataStat.st_mode)
+        ? [NSDictionary dictionaryWithContentsOfFile:metadataPath] : nil;
+    id registeredIdentifierValue = metadata[@"MCMMetadataIdentifier"];
+    BOOL metadataIsSafe = (metadataStatus == 0 && S_ISREG(metadataStat.st_mode) && !S_ISLNK(metadataStat.st_mode)) ||
+                          (metadataStatus != 0 && metadataError == ENOENT);
+    BOOL metadataIdentifiesDifferentGroup = [registeredIdentifierValue isKindOfClass:NSString.class] &&
+                                            [registeredIdentifierValue length] > 0 &&
+                                            ![registeredIdentifierValue isEqualToString:group];
+    // containerURLForSecurityApplicationGroupIdentifier is resolved by iOS
+    // from this process's signed application-groups entitlement. Some valid
+    // group containers do not expose a readable MCMMetadataIdentifier in the
+    // app process. Trust that entitlement-scoped URL after canonical-path and
+    // container-type checks; reject explicit conflicting metadata and preserve
+    // the registration marker if it exists.
+    if (!metadataIsSafe || metadataIdentifiesDifferentGroup) {
+      success = NO; remainingGroups++;
+      NSString *registeredIdentifier = [registeredIdentifierValue isKindOfClass:NSString.class]
+          ? [registeredIdentifierValue substringToIndex:MIN([registeredIdentifierValue length], 180)]
+          : @"<不可读取或类型异常>";
+      if (failureReason && !*failureReason)
+        *failureReason = [NSString stringWithFormat:@"App Group %@ 的容器元数据不安全或明确登记为 %@。", group, registeredIdentifier];
       continue;
     }
     NSArray<NSString *> *children = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
