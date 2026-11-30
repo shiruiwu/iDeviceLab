@@ -645,65 +645,49 @@ HOOK_IOKIT(CFTypeRef,IORegistryEntryCreateCFProperty,
            CFStringRef key,
            CFAllocatorRef allocator,
            IOOptionBits options){
-  CFTypeRef result = nil;
-  result = _IORegistryEntryCreateCFProperty(entry,key,allocator,options);
-  if (result==nil){
-    return result;
+  CFTypeRef original = _IORegistryEntryCreateCFProperty(entry, key, allocator, options);
+  if (key == NULL || CFGetTypeID(key) != CFStringGetTypeID()) return original;
+
+  NSString *field = nil;
+  BOOL wantsString = NO;
+  if (CFStringCompare(key, CFSTR("IOPlatformSerialNumber"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"SerialNumber";
+    wantsString = YES;
+  } else if (CFStringCompare(key, CFSTR("device-imei"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"InternationalMobileEquipmentIdentity";
+    wantsString = YES;
+  } else if (CFStringCompare(key, CFSTR("IOMacAddress"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+             CFStringCompare(key, CFSTR("mac-address-wifi"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"WifiAddress";
+  } else if (CFStringCompare(key, CFSTR("local-mac-address"), kCFCompareCaseInsensitive) == kCFCompareEqualTo ||
+             CFStringCompare(key, CFSTR("mac-address-bluetooth"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"BluetoothAddress";
+  } else if (CFStringCompare(key, CFSTR("product-id"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"ProductId";
+  } else if (CFStringCompare(key, CFSTR("unique-chip-id"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+    field = @"UniqueChipId";
   }
-  // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-  NSString* key_str = (__bridge NSString*)key;
-  const char* ssss = [key_str UTF8String];
-  const char target_key_a[] = "mac-address-wifi";
-  const char target_key_b[] = "mac-address-bluetooth";
-  unsigned int mask = NSCaseInsensitiveSearch;
-  //NSLog(@"%s:hook_%@=%@",__func__,key,result);
-  if([key_str compare:@"IOPlatformSerialNumber" options:mask]==NSOrderedSame){
-    NSString* SerialNumber = [[NSString alloc] init];
-    SerialNumber = [cf_device objectForKey:@"SerialNumber"];
-    if (SerialNumber!=nil&&(GetIdLength(SerialNumber)>0)&&IsCFString(SerialNumber)) {
-      // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,rv);
-      return CFStringCreateCopy(kCFAllocatorDefault,(__bridge CFStringRef)SerialNumber);
+
+  id configured = field ? cf_device[field] : nil;
+  CFTypeRef replacement = NULL;
+  if ([configured isKindOfClass:NSString.class] && [configured length] > 0) {
+    if (wantsString) {
+      replacement = CFStringCreateCopy(kCFAllocatorDefault, (__bridge CFStringRef)configured);
+    } else {
+      NSString *compact = [[configured stringByReplacingOccurrencesOfString:@":" withString:@""] copy];
+      NSData *bytes = dataFromHexString(compact);
+      [compact release];
+      if (bytes.length > 0) replacement = CFDataCreate(kCFAllocatorDefault, bytes.bytes, (CFIndex)bytes.length);
     }
   }
-  else if([key_str compare:@"IOMacAddress" options:mask]==NSOrderedSame){
-    NSString* mac = (NSString*)[cf_device objectForKey:@"WifiAddress"];
-    if (mac!=nil&&([mac length]>0)) {
-      mac = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-      NSData* data = dataFromHexString(mac);
-      // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-      if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);
-    }
+
+  // CreateCFProperty follows the Create ownership rule. A matching configured
+  // value must also work when iOS no longer exposes the original property.
+  if (replacement != NULL) {
+    if (original != NULL) CFRelease(original);
+    return replacement;
   }
-  else if([key_str compare:@"local-mac-address" options:mask]==NSOrderedSame){
-    NSString* data = [[NSString alloc] init];
-    data = [cf_device objectForKey:@"BluetoothAddress"];
-    if (data!=nil&&[data length]>0) {
-      // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-      result = (__bridge CFStringRef)data;
-    }
-  }
-  else if(!memcmp(ssss,target_key_a,sizeof(target_key_a)-sizeof(char))){
-    NSString* mac = (NSString*)[cf_device objectForKey:@"WifiAddress"];
-    if (mac!=nil&&([mac length]>0)) {
-      mac = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-      NSData* data = dataFromHexString(mac);
-      // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-      if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);
-    }
-    return result;
-  }
-  else if(!memcmp(ssss,target_key_b,sizeof(target_key_b)-sizeof(char))){
-    NSString* mac = (NSString*)[cf_device objectForKey:@"BluetoothAddress"];
-    if (mac!=nil&&([mac length]>0)) {
-      mac = [mac stringByReplacingOccurrencesOfString:@":" withString:@""];
-      NSData* data = dataFromHexString(mac);
-      // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-      if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);
-    }
-    return result;
-  }
-  // NSLog(@"%s:hook_iokit: %@-%@",__func__,key,result);
-  return result;
+  return original;
 }
 // static void(*orig_CTServerConnectionCopyMobileEquipmentInfo)(struct CTResult* result, CTServerConnectionRef conn, CFMutableDictionaryRef* dicts) = NULL;
 // static void replace_CTServerConnectionCopyMobileEquipmentInfo(struct CTResult* result, CTServerConnectionRef conn, CFMutableDictionaryRef* dicts){

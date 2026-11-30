@@ -214,7 +214,14 @@ static NSString *ApplicationBundleIdentifierForPID(pid_t pid) {
     NSRange marker = [executablePath rangeOfString:@".app/" options:NSBackwardsSearch];
     if (marker.location == NSNotFound) return nil;
     NSString *appPath = [executablePath substringToIndex:marker.location + 4];
-    if (![appPath hasPrefix:@"/var/containers/Bundle/Application/"] ||
+    // procargs may expose either the /var symlink path or its canonical
+    // /private/var target. Both identify the same iOS app bundle location.
+    // Rejecting only /var caused live, suspended apps to be misreported as
+    // historical when the kernel returned the canonical path.
+    BOOL isApplicationContainer =
+        [appPath hasPrefix:@"/var/containers/Bundle/Application/"] ||
+        [appPath hasPrefix:@"/private/var/containers/Bundle/Application/"];
+    if (!isApplicationContainer ||
         ![appPath.lastPathComponent hasSuffix:@".app"]) return nil;
     NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
     NSString *bundleID = info[@"CFBundleIdentifier"];

@@ -603,7 +603,7 @@ struct ContentView: View {
                             cleanupScopeRow("App 内图片、视频、下载文件", result: "清理")
                             cleanupScopeRow("缓存、临时文件", result: "清理")
                             cleanupScopeRow("本地数据库、偏好设置", result: "清理")
-                            cleanupScopeRow("App 私有 Keychain 条目", result: "下次启动清理", preserved: false)
+                            cleanupScopeRow("App 私有 Keychain 条目", result: keychainLaunchURL(for: maintenanceBundleID) == nil ? "下次启动清理" : "清理后启动执行", preserved: false)
                             cleanupScopeRow("App 安装记录", result: "保留", preserved: true)
                             cleanupScopeRow("iOS 容器注册信息", result: "保留", preserved: true)
                             cleanupScopeRow("系统权限及运行服务", result: "保留", preserved: true)
@@ -611,7 +611,7 @@ struct ContentView: View {
                                 .font(.footnote).foregroundStyle(.secondary)
                             Label("清理会直接删除目标 App 的本地容器数据，无法通过本模块恢复", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                             Divider()
-                            Text("Keychain 将在目标 App 下次启动时清理其私有 application-identifier 访问组的本机条目；共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据仍不清理。此功能不能等同于刷机。")
+                            Text("Keychain 由目标 App 自身进程按私有 application-identifier 访问组清理本机条目。当前支持自动启动的目标会在容器清理后启动一次并等待执行回报；其他目标仍需手动启动。共享 Keychain 组、iCloud 同步条目、App Groups、共享容器及服务端数据不清理。")
                                 .font(.footnote).foregroundStyle(.secondary)
                             if helperPaired && maintenanceBundleID.isEmpty {
                                 Label("请先选择目标 App", systemImage: "info.circle")
@@ -650,7 +650,7 @@ struct ContentView: View {
             Button("确认清理（不备份，无法撤销）", role: .destructive) { performMaintenance("clean") }
             Button("取消", role: .cancel) { pendingMaintenanceAction = nil }
         } message: {
-            Text("此操作直接清空所选应用的本地数据容器，不创建备份或回滚快照；完成后无法通过本工具恢复。Keychain 清理任务会在目标 App 下次启动时执行，仅处理私有访问组的本机条目；共享组、App Groups 与 iCloud 同步条目不在范围内。请先完全退出目标应用。")
+            Text("此操作直接清空所选应用的本地数据容器，不创建备份或回滚快照；完成后无法通过本工具恢复。Keychain 仅处理私有访问组的本机条目。当前支持自动启动的目标会在容器清理后启动一次执行 Keychain 清理；请先完全退出目标应用。")
         }
         .navigationTitle("清理中心")
         .navigationBarTitleDisplayMode(.inline)
@@ -1253,8 +1253,18 @@ struct ContentView: View {
                 }
                 let detail = detailParts.joined(separator: "\n")
                 maintenanceResult = result.ok ? detail : "操作失败：\n\(detail)"
-                if action == "clean" && result.ok && outputText.contains("Keychain 清理状态：已排队；目标 App 下次启动时执行") {
-                    maintenanceResult += "\n\n钥匙串清理任务已排队。请打开目标 App 一次，返回管理器后点击“检查 Keychain 清理结果”。"
+                if action == "clean" && result.ok && outputText.contains("Keychain 清理状态：已排队") {
+                    if keychainLaunchURL(for: bundleID) != nil {
+                        maintenanceResult += "\n\n本地容器已清理。正在启动目标 App，让它立即执行 Keychain 清理并回报…"
+                        let launched = await launchTargetForKeychainCleanup(bundleID: bundleID)
+                        if launched {
+                            await waitForKeychainCleanup(bundleID: bundleID)
+                        } else {
+                            maintenanceResult += "\n无法自动启动目标 App，任务仍已排队；请手动打开 App 后检查结果。"
+                        }
+                    } else {
+                        maintenanceResult += "\n\n本地容器已清理，Keychain 任务已排队。此 Bundle ID 暂无自动启动地址，请手动打开目标 App 后检查结果。"
+                    }
                 }
                 recordOperation(action, target: bundleID.isEmpty ? archive : bundleID, success: result.ok, detail: detail)
                 if result.ok && ["backup", "restore"].contains(action) {
@@ -1294,6 +1304,51 @@ struct ContentView: View {
                                 detail: error.localizedDescription)
             }
         }
+    }
+
+    private func keychainLaunchURL(for bundleID: String) -> URL? {
+        // These are the same app-specific schemes used by the manager's
+        // existing "打开应用" action. Do not guess launch URLs for other apps.
+        let scheme: String
+        switch bundleID.lowercased() {
+        case "com.kuaishou.nebula": scheme = "ksnebula://"
+        case "com.jiangjia.gif": scheme = "kwai://"
+        default: return nil
+        }
+        return URL(string: scheme)
+    }
+
+    private func launchTargetForKeychainCleanup(bundleID: String) async -> Bool {
+        guard let url = keychainLaunchURL(for: bundleID) else { return false }
+        return await withCheckedContinuation { continuation in
+            UIApplication.shared.open(url, options: [:]) { opened in
+                continuation.resume(returning: opened)
+            }
+        }
+    }
+
+    private func waitForKeychainCleanup(bundleID: String) async {
+        // The target's constructor consumes the queued request before its app
+        // code starts, then mirrors completion through Core to Root Helper.
+        for _ in 0..<20 {
+            do {
+                let result = try await MaintenanceClient.request(action: "keychain-clean-status", bundleID: bundleID)
+                if result.pending != true {
+                    let detail = result.output ?? result.error ?? "Root Helper 未返回详细结果。"
+                    maintenanceResult += result.ok
+                        ? "\n\nKeychain 清理完成：\n\(detail)"
+                        : "\n\nKeychain 清理失败：\n\(detail)"
+                    recordOperation("keychain-clean-status", target: bundleID,
+                                    success: result.ok, detail: detail)
+                    return
+                }
+            } catch {
+                // Allow a transient Core/Helper response failure to recover
+                // during the bounded wait; final status is reported below.
+            }
+            try? await Task.sleep(nanoseconds: 750_000_000)
+        }
+        maintenanceResult += "\n\n目标 App 已启动，但暂未收到 Keychain 完成回报。任务状态仍可通过“检查 Keychain 清理结果”查看。"
     }
 
     private func checkCore() {

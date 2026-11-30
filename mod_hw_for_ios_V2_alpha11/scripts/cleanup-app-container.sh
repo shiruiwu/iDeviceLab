@@ -24,12 +24,25 @@ command -v killall >/dev/null 2>&1 || fail '缺少系统 killall，无法确认 
 # Resolve exactly one installed app and require it to be closed before deletion.
 APP_MATCH=''
 APP_COUNT=0
+INFO_COUNT=0
+PARSED_COUNT=0
+MATCH_PATHS=''
+PLUTIL="$(command -v plutil 2>/dev/null || true)"
+if [ -z "$PLUTIL" ]; then fail "PATH 中找不到 plutil，无法读取已安装 App 的 Bundle ID（PATH=$PATH）。"; fi
 for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
   [ -f "$INFO" ] || continue
-  IDENTIFIER="$(plutil -extract CFBundleIdentifier raw -o - "$INFO" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then APP_MATCH="$INFO"; APP_COUNT=$((APP_COUNT + 1)); fi
+  INFO_COUNT=$((INFO_COUNT + 1))
+  IDENTIFIER="$("$PLUTIL" -extract CFBundleIdentifier raw -o - "$INFO" 2>/dev/null || true)"
+  [ -n "$IDENTIFIER" ] && PARSED_COUNT=$((PARSED_COUNT + 1))
+  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then
+    APP_MATCH="$INFO"
+    APP_COUNT=$((APP_COUNT + 1))
+    MATCH_PATHS="${MATCH_PATHS}${MATCH_PATHS:+; }$INFO"
+  fi
 done
-[ "$APP_COUNT" -eq 1 ] || fail '无法唯一定位已安装 App。'
+if [ "$APP_COUNT" -ne 1 ]; then
+  fail "无法唯一定位已安装 App：Bundle ID=$BUNDLE_ID；Bundle 根目录=$BUNDLE_ROOT；Info.plist 候选=$INFO_COUNT；成功解析 Bundle ID=$PARSED_COUNT；匹配数=$APP_COUNT；plutil=$PLUTIL；匹配路径=${MATCH_PATHS:-无}。"
+fi
 EXECUTABLE="$(plutil -extract CFBundleExecutable raw -o - "$APP_MATCH" 2>/dev/null || true)"
 [ -n "$EXECUTABLE" ] || fail '无法读取 App 可执行文件名称。'
 if killall -0 "$EXECUTABLE" >/dev/null 2>&1; then

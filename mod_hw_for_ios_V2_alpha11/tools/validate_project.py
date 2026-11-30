@@ -125,8 +125,12 @@ check(required_kuaishou_bundles.issubset(set(package_hook_filter.get("Filter", {
       "Theos package source includes both Kwai Bundle IDs in its injection filter")
 check("IsHexStringOfLength(str, 12)" in gestalt_source and "IsHexStringOfLength(hex, 40)" in gestalt_source,
       "Hardware-address and UDID hex inputs require exact lengths and hexadecimal characters")
-check(gestalt_source.count("if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);") == 6,
-      "All six IOKit hardware-data conversions preserve the original value when hex parsing fails")
+check('CFStringCompare(key, CFSTR("product-id")' in gestalt_source and
+      'CFStringCompare(key, CFSTR("unique-chip-id")' in gestalt_source and
+      'CFStringCompare(key, CFSTR("local-mac-address")' in gestalt_source and
+      'if (replacement != NULL)' in gestalt_source and 'CFRelease(original)' in gestalt_source and
+      'if (data != nil) return CFDataCreate(NULL, [data bytes],[data length]);' in gestalt_source,
+      "IOKit Create-property hooks cover configured identifiers, preserve CFData types, and fall back on invalid values")
 check("PreferenceBooleanIsTrue" in gestalt_source and "a == NULL" in gestalt_source,
       "Malformed plist booleans and invalid UDID bytes are rejected before use")
 check("branchInstruction & 0xFC000000" in gestalt_source and
