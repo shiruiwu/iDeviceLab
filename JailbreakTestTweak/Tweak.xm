@@ -28,6 +28,7 @@ static BOOL MatchPath(NSString *path) {
     // The profile manager lives under /var/jb and must remain visible to its
     // own checks while JBT simulates hiding other jailbreak paths.
     if ([path rangeOfString:@"mod_hw_for_ios.dylib" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+        [path rangeOfString:@"mod_hw_for_ios.plist" options:NSCaseInsensitiveSearch].location != NSNotFound ||
         [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.devices.plist" options:NSCaseInsensitiveSearch].location != NSNotFound ||
         [path rangeOfString:@"/var/mobile/Library/Preferences/com.modhw.ios.profiles/" options:NSCaseInsensitiveSearch].location != NSNotFound) {
         return NO;
@@ -43,6 +44,7 @@ static BOOL MatchPath(NSString *path) {
         @"/Applications/Cydia.app", @"/Applications/Sileo.app",
         @"/Applications/Zebra.app", @"/Applications/Filza.app",
         @"/JailbreakTestTweak.dylib", @"/MobileSubstrate.dylib",
+        @"/Library/MobileSubstrate/", @"/var/jb/", @"/private/preboot/",
         @"/usr/lib/libsubstrate",
         @"/usr/lib/libhooker", @"/usr/lib/substitute",
         @"/usr/lib/TweakInject",
