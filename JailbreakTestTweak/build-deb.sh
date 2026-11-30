@@ -50,7 +50,7 @@ install -m 0755 "$ROOT/layout/DEBIAN/postinst" "$STAGE/DEBIAN/postinst"
 install -m 0755 "$ROOT/layout/DEBIAN/prerm" "$STAGE/DEBIAN/prerm"
 
 mkdir -p "$ROOT/release"
-OUT="$ROOT/release/JailbreakTestTweak.deb"
+OUT="$ROOT/release/JBT.deb"
 rm -f "$OUT"
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT"
 dpkg-deb --info "$OUT"

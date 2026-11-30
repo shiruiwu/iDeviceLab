@@ -37,13 +37,13 @@ jobs:
           export THEOS="$GITHUB_WORKSPACE/theos"
           cd JailbreakTestTweak
           bash build-deb.sh
-          dpkg-deb --info release/JailbreakTestTweak.deb
-          dpkg-deb --contents release/JailbreakTestTweak.deb
+          dpkg-deb --info release/JBT.deb
+          dpkg-deb --contents release/JBT.deb
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          cp release/JailbreakTestTweak.deb "$GITHUB_WORKSPACE/dist/"
+          cp release/JBT.deb "$GITHUB_WORKSPACE/dist/"
       - uses: actions/upload-artifact@v4
         with:
-          name: JailbreakTestTweak-Rootless-DEB
-          path: dist/JailbreakTestTweak.deb
+          name: JBT-Rootless-DEB
+          path: dist/JBT.deb
           if-no-files-found: error
           retention-days: 30
