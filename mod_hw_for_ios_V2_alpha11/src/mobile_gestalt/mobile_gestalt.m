@@ -542,6 +542,7 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
           NSString *fieldTests = [testTokens componentsJoinedByString:@","];
           NSString *encodedTests = [fieldTests stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
           NSString *keychainReport = @"";
+          NSString *keychainDetail = @"";
           if ([gModHWKeychainCleanupStatus isKindOfClass:NSDictionary.class]) {
             NSString *requestID = gModHWKeychainCleanupStatus[@"requestID"];
             NSNumber *success = gModHWKeychainCleanupStatus[@"success"];
@@ -551,6 +552,12 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
             NSNumber *appGroupsSuccess = gModHWKeychainCleanupStatus[@"appGroupCleanupSuccess"];
             NSNumber *appGroupCount = gModHWKeychainCleanupStatus[@"appGroupContainerCount"];
             NSNumber *appGroupRemaining = gModHWKeychainCleanupStatus[@"appGroupRemainingCount"];
+            NSString *failureReason = [gModHWKeychainCleanupStatus[@"failureReason"] isKindOfClass:NSString.class]
+                ? gModHWKeychainCleanupStatus[@"failureReason"] : @"";
+            NSMutableCharacterSet *detailAllowed = [NSCharacterSet.URLQueryAllowedCharacterSet mutableCopy];
+            [detailAllowed removeCharactersInString:@"&=+#?%"];
+            keychainDetail = [failureReason stringByAddingPercentEncodingWithAllowedCharacters:detailAllowed] ?: @"";
+            [detailAllowed release];
             if (IsValidKeychainCleanupRequestID(requestID) && [success respondsToSelector:@selector(boolValue)])
               keychainReport = [NSString stringWithFormat:@"%@-%d-%d-%lu-%lu-%d-%lu-%lu", requestID, [success boolValue],
                   [keychainSuccess respondsToSelector:@selector(boolValue)] ? [keychainSuccess boolValue] : 0,
@@ -561,12 +568,12 @@ static void WriteModHWRuntimeStatus(NSString *phase) {
                   (unsigned long)([appGroupRemaining respondsToSelector:@selector(unsignedIntegerValue)] ? [appGroupRemaining unsignedIntegerValue] : 0)];
           }
           NSString *target = [NSString stringWithFormat:
-              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTestsPending=%d&fieldTests=%@&keychain=%@",
+              @"/hook-report?bundleID=%@&phase=%@&source=%@&loaded=%d&mg=%d&multiple=%d&sysctlByName=%d&pid=%d&timestamp=%.0f&fieldTestsPending=%d&fieldTests=%@&keychain=%@&keychainDetail=%@",
               bundleID, phase ?: @"unknown", gModHWConfigSource ?: @"none",
               gModHWConfigLoaded, gModHWMGCopyAnswerInstalled,
               gModHWMGCopyMultipleAnswersInstalled, gModHWSysctlByNameInstalled,
               getpid(), [NSDate date].timeIntervalSince1970, gModHWFieldTestsPending,
-              encodedTests, keychainReport];
+              encodedTests, keychainReport, keychainDetail];
           NSString *request = [NSString stringWithFormat:@"GET %@ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", target];
           const char *bytes = request.UTF8String;
           size_t remaining = strlen(bytes);
@@ -1383,7 +1390,8 @@ static BOOL IsValidKeychainCleanupRequestID(NSString *value) {
 
 static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, BOOL keychainCleanupSuccess,
                                           NSUInteger matchedItemCount, NSUInteger remainingItemCount, BOOL appGroupCleanupSuccess,
-                                          NSUInteger appGroupContainerCount, NSUInteger appGroupRemainingCount) {
+                                          NSUInteger appGroupContainerCount, NSUInteger appGroupRemainingCount,
+                                          NSString *failureReason) {
   if (!IsValidKeychainCleanupRequestID(requestID)) return;
   [gModHWKeychainCleanupStatus release];
   gModHWKeychainCleanupStatus = [[NSDictionary alloc] initWithObjectsAndKeys:
@@ -1393,6 +1401,7 @@ static void StoreKeychainCleanupCompletion(NSString *requestID, BOOL success, BO
       @(appGroupCleanupSuccess), @"appGroupCleanupSuccess",
       @(appGroupContainerCount), @"appGroupContainerCount",
       @(appGroupRemainingCount), @"appGroupRemainingCount",
+      ([failureReason isKindOfClass:NSString.class] ? [failureReason substringToIndex:MIN(failureReason.length, 512)] : @""), @"failureReason",
       [NSDate date], @"completedAt", nil];
 }
 
@@ -1540,7 +1549,8 @@ static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInte
     NSString *safePath = [NSString stringWithUTF8String:resolvedPath];
     if (![safePath hasPrefix:rootPrefix]) {
       success = NO; remainingGroups++;
-      if (failureReason && !*failureReason) *failureReason = @"App Group 容器路径超出系统共享容器目录。";
+      if (failureReason && !*failureReason)
+        *failureReason = [NSString stringWithFormat:@"App Group %@ 的容器路径超出系统共享容器目录。", group];
       continue;
     }
     NSString *metadataPath = [safePath stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"];
@@ -1549,7 +1559,8 @@ static BOOL ClearDeclaredAppGroupContainers(NSArray<NSString *> *groups, NSUInte
     if (lstat(metadataPath.fileSystemRepresentation, &metadataStat) != 0 || !S_ISREG(metadataStat.st_mode) ||
         S_ISLNK(metadataStat.st_mode) || ![metadata[@"MCMMetadataIdentifier"] isEqualToString:group]) {
       success = NO; remainingGroups++;
-      if (failureReason && !*failureReason) *failureReason = @"App Group 容器注册标识与签名声明不符。";
+      if (failureReason && !*failureReason)
+        *failureReason = [NSString stringWithFormat:@"App Group %@ 的容器注册标识与签名声明不符。", group];
       continue;
     }
     NSArray<NSString *> *children = [fileManager contentsOfDirectoryAtPath:safePath error:nil];
@@ -1612,7 +1623,8 @@ static void ProcessPendingKeychainCleanup(void) {
                 ? [oldResult[@"matchedItemCount"] unsignedIntegerValue] : 0;
             NSUInteger oldRemainingCount = [oldResult[@"remainingItemCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [oldResult[@"remainingItemCount"] unsignedIntegerValue] : 0;
-            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldKeychainSuccess, oldCount, oldRemainingCount, oldAppGroupSuccess, 0, 0);
+            StoreKeychainCleanupCompletion(oldRequestID, oldSuccess, oldKeychainSuccess, oldCount, oldRemainingCount, oldAppGroupSuccess, 0, 0,
+                                           @"旧版清理结果不包含失败原因。");
           }
         }
       }
@@ -1729,7 +1741,8 @@ static void ProcessPendingKeychainCleanup(void) {
       // the protected Data/Application directory.
       StoreKeychainCleanupCompletion(requestID, overallSuccess, keychainCleanupSuccess,
                                      matchedItemCount, remainingItemCount,
-                                     appGroupCleanupSuccess, appGroupContainerCount, appGroupRemainingCount);
+                                     appGroupCleanupSuccess, appGroupContainerCount, appGroupRemainingCount,
+                                     failureReason ?: @"");
       NSLog(@"[mod_hw] Local Keychain/App Group cleanup %@ for %@.",
             overallSuccess ? @"completed" : @"failed", bundleID);
     } else {

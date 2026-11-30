@@ -1014,6 +1014,8 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
                 ? [shared[@"appGroupContainerCount"] unsignedIntegerValue] : 0;
             NSUInteger appGroupRemainingCount = [shared[@"appGroupRemainingCount"] respondsToSelector:@selector(unsignedIntegerValue)]
                 ? [shared[@"appGroupRemainingCount"] unsignedIntegerValue] : 0;
+            NSString *cleanupFailureReason = [shared[@"failureReason"] isKindOfClass:NSString.class]
+                ? shared[@"failureReason"] : nil;
             NSDate *completedAt = [shared[@"completedAt"] isKindOfClass:NSDate.class] ? shared[@"completedAt"] : nil;
             NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
             formatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
@@ -1030,8 +1032,11 @@ static NSDictionary *KeychainCleanupStatus(NSString *bundleID) {
                 summary = [summary stringByAppendingFormat:@"；App Group 容器已检查 %lu 个，仍有 %lu 个未清空",
                            (unsigned long)appGroupContainerCount, (unsigned long)appGroupRemainingCount];
             } else {
-                summary = [summary stringByAppendingString:@"；App Group 清理失败或未收到复核结果"];
+                summary = [summary stringByAppendingFormat:@"；App Group 清理失败或未收到复核结果（已检查 %lu 个，未通过复核 %lu 个）",
+                           (unsigned long)appGroupContainerCount, (unsigned long)appGroupRemainingCount];
             }
+            if (cleanupFailureReason.length > 0)
+                summary = [summary stringByAppendingFormat:@"。失败详情：%@", cleanupFailureReason];
             return @{ @"ok": @(success), @"pending": @NO, @"action": @"keychain-clean-status",
                       @"output": [NSString stringWithFormat:@"%@。\n完成时间：%@\n范围：目标 App 签名声明的全部 Keychain 访问组本机条目和 App Group 容器；iCloud 同步条目及服务端数据不清理。共享组中的数据会同时影响使用该组的其他 App。", summary, time] };
         }

@@ -424,6 +424,9 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         return @{ @"ok": @NO, @"error": @"Hook 状态时间无效。" };
 
     NSString *keychainToken = HookReportValue(components, @"keychain");
+    NSString *keychainDetail = HookReportValue(components, @"keychainDetail");
+    if (keychainDetail.length > 512)
+        return @{ @"ok": @NO, @"error": @"Keychain 清理详情超出长度限制。" };
     NSDictionary *keychainStatus = nil;
     if (keychainToken.length > 0) {
         NSArray<NSString *> *keychainParts = [keychainToken componentsSeparatedByString:@"-"];
@@ -478,6 +481,8 @@ static NSDictionary *StoreHookRuntimeReport(NSString *target) {
         } else {
             mutableKeychainStatus[@"matchedItemCount"] = @(matchedItemCount);
         }
+        if (keychainDetail.length > 0)
+            mutableKeychainStatus[@"failureReason"] = keychainDetail;
         keychainStatus = mutableKeychainStatus;
     }
 
