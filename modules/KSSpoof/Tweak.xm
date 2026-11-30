@@ -5,6 +5,7 @@
 #import <sys/utsname.h>
 #import <Foundation/Foundation.h>
 #import <pthread.h>
+#import <objc/runtime.h>
 
 #define FP_CONFIG_PATH  @"/var/jb/Library/KSSnapshot/fp.json"
 
@@ -120,15 +121,6 @@ static void LoadFingerprintConfig(void)
     WriteDiagnosticSnapshot();
 }
 @end
-
-%ctor {
-    g_diagnosticQueue = dispatch_queue_create("com.ks.spoof.diagnostics", DISPATCH_QUEUE_SERIAL);
-    LoadFingerprintConfig();
-    g_fakeIDFV = [NSUUID UUID];
-    %init;
-    g_hooksInitialized = YES;
-    WriteDiagnosticSnapshot();
-}
 
 #pragma mark - UIDevice
 %hook UIDevice
@@ -339,4 +331,13 @@ static void LoadFingerprintConfig(void)
         strncpy(un->machine, mach, sizeof(un->machine)-1);
     }
     return ret;
+}
+
+%ctor {
+    g_diagnosticQueue = dispatch_queue_create("com.ks.spoof.diagnostics", DISPATCH_QUEUE_SERIAL);
+    LoadFingerprintConfig();
+    g_fakeIDFV = [NSUUID UUID];
+    %init;
+    g_hooksInitialized = YES;
+    WriteDiagnosticSnapshot();
 }
