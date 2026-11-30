@@ -8,12 +8,11 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
 BIN_DIR="$SCRIPT_DIR"
 JBROOT=$(CDPATH= cd -- "$BIN_DIR/../.." && pwd -P) || exit 1
 APP_ROOT='/var/mobile/Containers/Data/Application'
-BUNDLE_ROOT='/var/containers/Bundle/Application'
 
 fail() { echo "清理中止：$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || fail '请以 root 权限运行。'
-[ "$#" -eq 2 ] && [ "$2" = '--confirm' ] || {
-  echo '用法：mod-hw-app-clean <bundle.identifier> --confirm' >&2
+[ "$#" -eq 4 ] && [ "$2" = '--confirm' ] || {
+  echo '用法：mod-hw-app-clean <bundle.identifier> --confirm <validated-container-path> <app-executable>' >&2
   echo '此操作会直接清空指定 App 的整个本地数据容器，不创建备份或回滚快照。' >&2
   exit 2
 }
@@ -21,30 +20,15 @@ BUNDLE_ID="$1"
 case "$BUNDLE_ID" in ''|*[!A-Za-z0-9._-]*|.*|*..*|*.) fail 'Bundle ID 格式无效。' ;; esac
 command -v killall >/dev/null 2>&1 || fail '缺少系统 killall，无法确认 App 已退出。'
 
-# Resolve exactly one installed app and require it to be closed before deletion.
-APP_MATCH=''
-APP_COUNT=0
-INFO_COUNT=0
-PARSED_COUNT=0
-MATCH_PATHS=''
-PLUTIL="$(command -v plutil 2>/dev/null || true)"
-if [ -z "$PLUTIL" ]; then fail "PATH 中找不到 plutil，无法读取已安装 App 的 Bundle ID（PATH=$PATH）。"; fi
-for INFO in "$BUNDLE_ROOT"/*/*.app/Info.plist; do
-  [ -f "$INFO" ] || continue
-  INFO_COUNT=$((INFO_COUNT + 1))
-  IDENTIFIER="$("$PLUTIL" -extract CFBundleIdentifier raw -o - "$INFO" 2>/dev/null || true)"
-  [ -n "$IDENTIFIER" ] && PARSED_COUNT=$((PARSED_COUNT + 1))
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then
-    APP_MATCH="$INFO"
-    APP_COUNT=$((APP_COUNT + 1))
-    MATCH_PATHS="${MATCH_PATHS}${MATCH_PATHS:+; }$INFO"
-  fi
-done
-if [ "$APP_COUNT" -ne 1 ]; then
-  fail "无法唯一定位已安装 App：Bundle ID=$BUNDLE_ID；Bundle 根目录=$BUNDLE_ROOT；Info.plist 候选=$INFO_COUNT；成功解析 Bundle ID=$PARSED_COUNT；匹配数=$APP_COUNT；plutil=$PLUTIL；匹配路径=${MATCH_PATHS:-无}。"
-fi
-EXECUTABLE="$(plutil -extract CFBundleExecutable raw -o - "$APP_MATCH" 2>/dev/null || true)"
-[ -n "$EXECUTABLE" ] || fail '无法读取 App 可执行文件名称。'
+# The Root Helper resolves both values with Foundation before launching this
+# script. Do not rely on plutil: it is not present in every Dopamine bootstrap.
+MATCH="$3"
+EXECUTABLE="$4"
+[ "${MATCH%/*}" = "$APP_ROOT" ] || fail 'Root Helper 提供的数据容器路径不在允许目录中。'
+[ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标数据容器路径不存在或不是安全目录。'
+META="$MATCH/.com.apple.mobile_container_manager.metadata.plist"
+[ -f "$META" ] && [ ! -L "$META" ] || fail 'Root Helper 校验过的容器注册信息缺失或类型异常。'
+case "$EXECUTABLE" in ''|*/*|.|..) fail '目标 App 可执行文件名称无效。' ;; esac
 if killall -0 "$EXECUTABLE" >/dev/null 2>&1; then
   fail '目标 App 仍在运行，请完全退出后重试。'
 else
@@ -52,24 +36,12 @@ else
   [ "$KILLALL_STATUS" -eq 1 ] || fail '无法可靠确认 App 进程状态。'
 fi
 
-# Match by the system container registration metadata, never by a guessed path.
-MATCH=''
-COUNT=0
-for META in "$APP_ROOT"/*/.com.apple.mobile_container_manager.metadata.plist; do
-  [ -f "$META" ] && [ ! -L "$META" ] || continue
-  IDENTIFIER="$(plutil -extract MCMMetadataIdentifier raw -o - "$META" 2>/dev/null || true)"
-  if [ "$IDENTIFIER" = "$BUNDLE_ID" ]; then MATCH="$(dirname "$META")"; COUNT=$((COUNT + 1)); fi
-done
-[ "$COUNT" -eq 1 ] || fail "目标数据容器匹配数量为 $COUNT，不是唯一值。"
-[ -d "$MATCH" ] && [ ! -L "$MATCH" ] || fail '目标数据容器路径不安全。'
-
 # Preserve only Apple's container registration marker so iOS keeps the app
 # installation/container mapping. Everything else under this private container
 # is deleted; no failure below may restore old account/cache data.
 find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -exec rm -rf {} + ||
   fail '删除目标容器内容时发生文件系统错误；请检查执行结果并重试。'
-CURRENT_ID="$(plutil -extract MCMMetadataIdentifier raw -o - "$MATCH/.com.apple.mobile_container_manager.metadata.plist" 2>/dev/null || true)"
-[ "$CURRENT_ID" = "$BUNDLE_ID" ] || fail '容器元数据校验失败。'
+[ -f "$META" ] && [ ! -L "$META" ] || fail '清理后容器注册信息缺失或类型异常。'
 REMAINING="$(find "$MATCH" -mindepth 1 -maxdepth 1 ! -name '.com.apple.mobile_container_manager.metadata.plist' -print -quit)" || fail '清理结果目录检查失败。'
 [ -z "$REMAINING" ] || fail '清理后仍有未删除项目。'
 

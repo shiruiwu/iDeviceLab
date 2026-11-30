@@ -205,6 +205,8 @@ check("WriteModHWRuntimeStatus" in gestalt_source and ".modhw-hook-status.plist"
       "HookProfileForBundleIdentifier" in helper_text and "@\"PhoneNumber\"" in helper_text and
       "fieldTests" in helper_text and "字段自检（本进程主动查询，不显示标识值）" in helper_text and
       "ApplicationBundleIdentifierForPID((pid_t)recordedPID.intValue)" in helper_text and
+      "RunningPIDsForBundleIdentifier" in helper_text and "KERN_PROC_ALL" in helper_text and
+      "目标 App 当前正在运行" in helper_text and
       "历史启动记录" in helper_text and
       '"ProductVersion"' in gestalt_source and '"BuildVersion"' in gestalt_source and
       "com.modhw.ios.hook-status" in helper_text and "HookRuntimeStatus" in helper_text,
@@ -473,7 +475,7 @@ for path, label in [
     (restore, "Validated config restore with rollback snapshot"),
     (app_backup, "Scoped app-container backup"),
     (app_restore, "Guarded app-container restore with rollback"),
-    (app_cleanup, "Backup-first scoped app-container cleanup"),
+    (app_cleanup, "Direct scoped app-container cleanup"),
     (app_verify, "App-container backup integrity verifier"),
     (keychain_diag, "Read-only signed Keychain entitlement diagnostic"),
     (selftest, "Non-destructive on-device self-test"),
@@ -555,6 +557,10 @@ if app_cleanup.is_file():
           "App cleanup is explicitly destructive and does not depend on backup or rollback")
     check('if killall -0 "$EXECUTABLE"' in src and '[ "$KILLALL_STATUS" -eq 1 ]' in src,
           "App cleanup distinguishes a stopped process from a system killall execution error")
+    check('"$#" -eq 4' in src and 'MATCH="$3"' in src and 'EXECUTABLE="$4"' in src and
+          '"$PLUTIL"' not in src and 'plutil -extract' not in src and "FindUniqueInstalledAppExecutable" in helper_source and
+          "FindUniqueAppContainer(bundleID" in helper_source,
+          "App cleanup receives a Foundation-validated container/executable from Root Helper and works without plutil")
     check('find "$MATCH" -mindepth 1 -maxdepth 1 ! -name' in src and
           'rm -rf {} +' in src and 'REMAINING=' in src and "清理后仍有未删除项目" in src,
           "App cleanup directly removes container contents and verifies the result")

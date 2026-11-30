@@ -228,6 +228,37 @@ static NSString *ApplicationBundleIdentifierForPID(pid_t pid) {
     return ValidBundleID(bundleID) ? bundleID : nil;
 }
 
+// Enumerate the live process table instead of treating a persisted Hook PID as
+// the only possible instance. Apps routinely receive a new PID after relaunch.
+static NSArray<NSNumber *> *RunningPIDsForBundleIdentifier(NSString *bundleID, BOOL *enumerationSucceeded) {
+    if (enumerationSucceeded) *enumerationSucceeded = NO;
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    size_t size = 0;
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0 || size < sizeof(struct kinfo_proc)) return @[];
+    for (int attempt = 0; attempt < 3; attempt++) {
+        struct kinfo_proc *processes = calloc(1, size);
+        if (!processes) return @[];
+        size_t actualSize = size;
+        if (sysctl(mib, 4, processes, &actualSize, NULL, 0) == 0) {
+            NSMutableArray<NSNumber *> *matches = [NSMutableArray array];
+            size_t count = actualSize / sizeof(struct kinfo_proc);
+            for (size_t index = 0; index < count; index++) {
+                pid_t pid = processes[index].kp_proc.p_pid;
+                if (pid > 1 && [ApplicationBundleIdentifierForPID(pid) isEqualToString:bundleID])
+                    [matches addObject:@(pid)];
+            }
+            free(processes);
+            if (enumerationSucceeded) *enumerationSucceeded = YES;
+            return matches;
+        }
+        int error = errno;
+        free(processes);
+        if (error != ENOMEM || attempt == 2) return @[];
+        size = size * 2;
+    }
+    return @[];
+}
+
 static NSDictionary *HookProfileForBundleIdentifier(NSString *bundleID, NSString **source) {
     if (!ValidBundleID(bundleID)) return nil;
     struct passwd *mobile = getpwnam("mobile");
@@ -788,6 +819,44 @@ static NSString *FindUniqueAppContainer(NSString *bundleID, NSString **diagnosti
     return nil;
 }
 
+static NSString *FindUniqueInstalledAppExecutable(NSString *bundleID, NSString **diagnostic) {
+    NSString *root = @"/var/containers/Bundle/Application";
+    NSArray<NSString *> *containerEntries = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil];
+    if (![containerEntries isKindOfClass:NSArray.class]) {
+        if (diagnostic) *diagnostic = [NSString stringWithFormat:@"无法枚举已安装 App Bundle：%@。", root];
+        return nil;
+    }
+    NSMutableArray<NSString *> *executables = [NSMutableArray array];
+    NSMutableArray<NSString *> *matches = [NSMutableArray array];
+    for (NSString *entry in containerEntries) {
+        if (![entry isKindOfClass:NSString.class] || [entry hasPrefix:@"."] || [entry containsString:@"/"] || [entry containsString:@".."])
+            continue;
+        NSString *containerPath = [root stringByAppendingPathComponent:entry];
+        struct stat containerStat;
+        if (lstat(containerPath.fileSystemRepresentation, &containerStat) != 0 || !S_ISDIR(containerStat.st_mode)) continue;
+        NSArray<NSString *> *children = [NSFileManager.defaultManager contentsOfDirectoryAtPath:containerPath error:nil];
+        for (NSString *child in children) {
+            if (![child hasSuffix:@".app"] || [child containsString:@"/"] || [child containsString:@".."] ) continue;
+            NSString *appPath = [containerPath stringByAppendingPathComponent:child];
+            struct stat appStat;
+            if (lstat(appPath.fileSystemRepresentation, &appStat) != 0 || !S_ISDIR(appStat.st_mode)) continue;
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[appPath stringByAppendingPathComponent:@"Info.plist"]];
+            if (![info[@"CFBundleIdentifier"] isEqualToString:bundleID]) continue;
+            id executable = info[@"CFBundleExecutable"];
+            if (![executable isKindOfClass:NSString.class] || [(NSString *)executable length] == 0 ||
+                [executable containsString:@"/"] || [executable isEqualToString:@"."] || [executable isEqualToString:@".."])
+                continue;
+            [executables addObject:executable];
+            [matches addObject:appPath];
+        }
+    }
+    if (matches.count == 1 && executables.count == 1) return executables.firstObject;
+    if (diagnostic) *diagnostic = [NSString stringWithFormat:@"目标 Bundle ID %@ 匹配到 %lu 个有效 App Bundle（必须恰好 1 个）：%@。",
+                                   bundleID, (unsigned long)matches.count,
+                                   matches.count ? [matches componentsJoinedByString:@", "] : @"无"];
+    return nil;
+}
+
 static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     if (!ValidBundleID(bundleID)) return Failure(@"Bundle ID 格式无效。");
     struct passwd *mobile = getpwnam("mobile");
@@ -830,11 +899,19 @@ static NSDictionary *HookRuntimeStatus(NSString *bundleID) {
     NSNumber *recordedPID = [status[@"processID"] respondsToSelector:@selector(intValue)] ? status[@"processID"] : nil;
     NSString *liveBundleID = recordedPID.intValue > 0 ? ApplicationBundleIdentifierForPID((pid_t)recordedPID.intValue) : nil;
     if (![liveBundleID isEqualToString:bundleID]) {
+        BOOL processEnumerationSucceeded = NO;
+        NSArray<NSNumber *> *livePIDs = RunningPIDsForBundleIdentifier(bundleID, &processEnumerationSucceeded);
         NSDate *oldTimestamp = [status[@"timestamp"] isKindOfClass:NSDate.class] ? status[@"timestamp"] : nil;
         NSDateFormatter *oldFormatter = [[NSDateFormatter alloc] init];
         oldFormatter.locale = [[NSLocale alloc] initWithLocaleIdentifier:@"en_US_POSIX"];
         oldFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss";
         NSString *oldTime = oldTimestamp ? [oldFormatter stringFromDate:oldTimestamp] : @"未知时间";
+        if (livePIDs.count > 0) {
+            return Failure([NSString stringWithFormat:@"检测到目标 App 当前正在运行（PID %@），但 Hook 状态文件仍是历史记录（PID %@，%@）。当前进程没有上报 Hook 启动状态；旧记录的字段结果不能代表当前 Hook 状态。请检查当前进程是否加载插件及状态回报。", [livePIDs componentsJoinedByString:@", "], recordedPID ?: @"未知", oldTime]);
+        }
+        if (!processEnumerationSucceeded) {
+            return Failure([NSString stringWithFormat:@"无法验证目标 App 的当前进程状态。Hook 状态文件记录的是历史 PID %@（%@），且系统进程枚举失败；不能据此判定 App 未运行或 Hook 已通过。", recordedPID ?: @"未知", oldTime]);
+        }
         return Failure([NSString stringWithFormat:@"没有当前运行中的 %@ 进程可供实测。找到的是历史启动记录（PID %@，%@）；记录里的字段结果不能代表当前 Hook 状态。请打开目标 App 后再点“检查 Hook”。", bundleID, recordedPID ?: @"未知", oldTime]);
     }
     BOOL configLoaded = [status[@"configLoaded"] respondsToSelector:@selector(boolValue)] &&
@@ -1102,11 +1179,17 @@ static NSDictionary *ExecuteRequest(NSDictionary *request) {
     } else if ([action isEqualToString:@"clean"]) {
         if (!ValidBundleID(bundleID) || !confirm)
             return Failure(@"清理必须提供有效 Bundle ID 和明确确认。");
+        NSString *containerDiagnostic = nil;
+        NSString *containerPath = FindUniqueAppContainer(bundleID, &containerDiagnostic);
+        if (!containerPath) return Failure(containerDiagnostic ?: @"无法安全定位目标 App 数据容器。");
+        NSString *appDiagnostic = nil;
+        NSString *appExecutable = FindUniqueInstalledAppExecutable(bundleID, &appDiagnostic);
+        if (!appExecutable) return Failure(appDiagnostic ?: @"无法读取目标 App 可执行文件名称。");
         NSString *filterError = nil;
         if (!AddBundleToSubstrateFilter(bundleID, &filterError))
             return Failure(filterError ?: @"无法将目标 App 加入 Hook 注入名单，未执行清理。");
         path = JailbreakPath(@"usr/bin/mod-hw-app-clean");
-        [arguments addObjectsFromArray:@[bundleID, @"--confirm"]];
+        [arguments addObjectsFromArray:@[bundleID, @"--confirm", containerPath, appExecutable]];
     } else if ([action isEqualToString:@"config-backup"]) {
         path = JailbreakPath(@"usr/bin/mod-hw-config-backup");
     } else if ([action isEqualToString:@"config-restore"]) {
