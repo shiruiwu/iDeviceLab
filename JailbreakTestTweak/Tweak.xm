@@ -174,9 +174,48 @@ static int ReadEnabledFromReportDaemon(void) {
  * Send each event to the local-only report daemon; the daemon runs as mobile and owns
  * the report file. No LAN listener or external network connection is opened.
  */
+static dispatch_queue_t RecordQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        queue = dispatch_queue_create("com.idevelab.jbt.event-writer", DISPATCH_QUEUE_SERIAL);
+    });
+    return queue;
+}
+
+static void SendEventBody(NSData *body) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return;
+
+    struct timeval timeout = {0, 300000};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(38491);
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
+        char header[256];
+        int headerLength = snprintf(header, sizeof(header),
+            "POST /event HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Content-Type: application/json\r\nContent-Length: %lu\r\n"
+            "Connection: close\r\n\r\n", (unsigned long)body.length);
+        if (headerLength > 0 &&
+            SendAll(fd, header, (size_t)headerLength) &&
+            SendAll(fd, body.bytes, body.length)) {
+            shutdown(fd, SHUT_WR);
+            char response[128];
+            (void)recv(fd, response, sizeof(response), 0);
+        }
+    }
+    close(fd);
+}
+
 static void Record(NSString *kind, NSString *value, NSString *action) {
     if (gWriting) return;
     gWriting = YES;
+    NSData *body = nil;
     @autoreleasepool {
         NSString *safeValue = value ?: @"";
         if (safeValue.length > 256) {
@@ -188,37 +227,13 @@ static void Record(NSString *kind, NSString *value, NSString *action) {
             @"value": safeValue,
             @"action": action ?: @"observed"
         };
-        NSData *body = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
-        if (body && body.length < 1800) {
-            int fd = socket(AF_INET, SOCK_STREAM, 0);
-            if (fd >= 0) {
-                struct timeval timeout = {0, 300000};
-                setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-                setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-                struct sockaddr_in address;
-                memset(&address, 0, sizeof(address));
-                address.sin_family = AF_INET;
-                address.sin_port = htons(38491);
-                address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                if (connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0) {
-                    char header[256];
-                    int headerLength = snprintf(header, sizeof(header),
-                        "POST /event HTTP/1.1\r\nHost: 127.0.0.1\r\n"
-                        "Content-Type: application/json\r\nContent-Length: %lu\r\n"
-                        "Connection: close\r\n\r\n", (unsigned long)body.length);
-                    if (headerLength > 0 &&
-                        SendAll(fd, header, (size_t)headerLength) &&
-                        SendAll(fd, body.bytes, body.length)) {
-                        shutdown(fd, SHUT_WR);
-                        char response[128];
-                        (void)recv(fd, response, sizeof(response), 0);
-                    }
-                }
-                close(fd);
-            }
-        }
+        body = [NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
     }
     gWriting = NO;
+    if (!body || body.length >= 1800) return;
+    dispatch_async(RecordQueue(), ^{
+        @autoreleasepool { SendEventBody(body); }
+    });
 }
 
 static NSString *StringFromPath(const char *path) {
@@ -248,8 +263,26 @@ static NSString *DirectoryPathForStream(DIR *directory) {
 }
 
 static BOOL ShouldHidePath(NSString *path, NSString *kind) {
+    if (gWriting) return NO;
+    gWriting = YES;
     BOOL hit = MatchPath(path);
+    gWriting = NO;
     if (hit) Record(kind, path, gEnabled ? @"simulated-not-found" : @"detected");
+    return gEnabled && hit;
+}
+
+/*
+ * Low-level filesystem hooks must not enter Foundation while resolving paths:
+ * Foundation can call back into stat/open/readdir. A thread-local guard makes
+ * those nested calls pass straight through to the original implementation.
+ */
+static BOOL ShouldHideCStringPath(int directoryFD, const char *path, NSString *kind) {
+    if (gWriting) return NO;
+    gWriting = YES;
+    NSString *value = ResolvePathAt(directoryFD, path);
+    BOOL hit = MatchPath(value);
+    gWriting = NO;
+    if (hit) Record(kind, value, gEnabled ? @"simulated-not-found" : @"detected");
     return gEnabled && hit;
 }
 
@@ -305,108 +338,120 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 
 %hook NSProcessInfo
 - (NSDictionary<NSString *, NSString *> *)environment {
+    if (gWriting) return %orig;
+    gWriting = YES;
     NSDictionary<NSString *, NSString *> *environment = %orig;
-    if (!gEnabled || ![environment isKindOfClass:NSDictionary.class]) return environment;
+    if (!gEnabled || ![environment isKindOfClass:NSDictionary.class]) {
+        gWriting = NO;
+        return environment;
+    }
     NSMutableDictionary<NSString *, NSString *> *visible = [NSMutableDictionary dictionaryWithCapacity:environment.count];
+    NSMutableArray<NSString *> *hiddenKeys = [NSMutableArray array];
     [environment enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
         BOOL hit = MatchEnvironmentKey(key);
-        if (hit) Record(@"processInfo.environment", key, @"simulated-unset");
+        if (hit) [hiddenKeys addObject:key];
         else visible[key] = value;
     }];
+    gWriting = NO;
+    for (NSString *key in hiddenKeys) Record(@"processInfo.environment", key, @"simulated-unset");
     return visible;
 }
 %end
 
 %hook UIApplication
 - (BOOL)canOpenURL:(NSURL *)url {
+    if (gWriting) return %orig(url);
+    gWriting = YES;
     NSString *scheme = url.scheme.lowercaseString ?: @"";
     BOOL hit = MatchURLScheme(scheme);
-    if (hit) Record(@"canOpenURL", url.absoluteString ?: scheme,
-        gEnabled ? @"simulated-unavailable" : @"detected");
-    if (gEnabled && hit) return NO;
+    NSString *value = url.absoluteString ?: scheme;
+    BOOL hide = gEnabled && hit;
+    gWriting = NO;
+    if (hit) Record(@"canOpenURL", value, gEnabled ? @"simulated-unavailable" : @"detected");
+    if (hide) return NO;
     return %orig;
 }
 %end
 %end
 
 %hookf(int, access, const char *path, int mode) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"access")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"access")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, stat, const char *path, struct stat *buffer) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"stat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"stat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, lstat, const char *path, struct stat *buffer) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"lstat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"lstat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(FILE *, fopen, const char *path, const char *mode) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"fopen")) { errno = ENOENT; return NULL; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"fopen")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(int, open, const char *path, int flags, mode_t mode) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"open")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"open")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, openat, int directoryFD, const char *path, int flags, mode_t mode) {
-    NSString *value = ResolvePathAt(directoryFD, path);
-    if (ShouldHidePath(value, @"openat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(directoryFD, path, @"openat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(ssize_t, readlink, const char *path, char *buffer, size_t bufferSize) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"readlink")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"readlink")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(ssize_t, readlinkat, int directoryFD, const char *path, char *buffer, size_t bufferSize) {
-    NSString *value = ResolvePathAt(directoryFD, path);
-    if (ShouldHidePath(value, @"readlinkat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(directoryFD, path, @"readlinkat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(char *, realpath, const char *path, char *resolvedPath) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"realpath")) { errno = ENOENT; return NULL; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"realpath")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(int, faccessat, int directoryFD, const char *path, int mode, int flags) {
-    NSString *value = ResolvePathAt(directoryFD, path);
-    if (ShouldHidePath(value, @"faccessat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(directoryFD, path, @"faccessat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, fstatat, int directoryFD, const char *path, struct stat *buffer, int flags) {
-    NSString *value = ResolvePathAt(directoryFD, path);
-    if (ShouldHidePath(value, @"fstatat")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(directoryFD, path, @"fstatat")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, statfs, const char *path, struct statfs *buffer) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"statfs")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"statfs")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, fstatfs, int fileDescriptor, struct statfs *buffer) {
+    if (gWriting) return %orig;
+    gWriting = YES;
     char path[PATH_MAX] = {0};
     NSString *value = fcntl(fileDescriptor, F_GETPATH, path) == 0 ? StringFromPath(path) : @"";
-    if (ShouldHidePath(value, @"fstatfs")) { errno = ENOENT; return -1; }
+    BOOL hit = MatchPath(value);
+    gWriting = NO;
+    if (hit) Record(@"fstatfs", value, gEnabled ? @"simulated-not-found" : @"detected");
+    if (gEnabled && hit) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(int, getattrlist, const char *path, struct attrlist *attributes, void *attributeBuffer, size_t bufferSize, unsigned long options) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"getattrlist")) { errno = ENOENT; return -1; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"getattrlist")) { errno = ENOENT; return -1; }
     return %orig;
 }
 %hookf(struct dirent *, readdir, DIR *directory) {
+    if (gWriting) return %orig(directory);
+    gWriting = YES;
     NSString *directoryPath = DirectoryPathForStream(directory);
+    gWriting = NO;
     struct dirent *entry = %orig(directory);
     while (entry) {
+        if (gWriting) return entry;
+        gWriting = YES;
         NSString *name = StringFromPath(entry->d_name);
         NSString *fullPath = [directoryPath stringByAppendingPathComponent:name];
-        if (ShouldHidePath(fullPath, @"readdir")) {
+        BOOL hit = MatchPath(fullPath);
+        gWriting = NO;
+        if (hit) Record(@"readdir", fullPath, gEnabled ? @"simulated-not-found" : @"detected");
+        if (gEnabled && hit) {
             entry = %orig(directory);
             continue;
         }
@@ -415,14 +460,16 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     return NULL;
 }
 %hookf(DIR *, opendir, const char *path) {
-    NSString *value = ResolvePathAt(AT_FDCWD, path);
-    if (ShouldHidePath(value, @"opendir")) { errno = ENOENT; return NULL; }
+    if (ShouldHideCStringPath(AT_FDCWD, path, @"opendir")) { errno = ENOENT; return NULL; }
     return %orig;
 }
 %hookf(const char *, getenv, const char *name) {
     const char *value = %orig;
+    if (gWriting) return value;
+    gWriting = YES;
     NSString *key = StringFromPath(name);
     BOOL hit = MatchEnvironmentKey(key);
+    gWriting = NO;
     if (hit) Record(@"getenv", key, gEnabled ? @"simulated-unset" : @"detected");
     if (gEnabled && hit) return NULL;
     return value;
@@ -437,19 +484,25 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
 }
 %hookf(const char *, _dyld_get_image_name, uint32_t index) {
     const char *raw = %orig;
+    if (gWriting) return raw;
+    gWriting = YES;
     NSString *path = StringFromPath(raw);
     BOOL hit = MatchPath(path);
+    gWriting = NO;
     if (hit) Record(@"dyld_image", path, gEnabled ? @"simulated-hidden" : @"detected");
     if (gEnabled && hit) return "";
     return raw;
 }
 %hookf(int, sysctl, int *name, u_int nameCount, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+    if (gWriting) return %orig;
     int result = %orig;
     BOOL processQuery = name && nameCount >= 3 && name[0] == CTL_KERN && name[1] == KERN_PROC;
     if (!processQuery) return result;
 
+    gWriting = YES;
     NSString *mib = [NSString stringWithFormat:@"%d.%d.%d", name[0], name[1], name[2]];
     if (result != 0 || !oldp || !oldlenp || *oldlenp < sizeof(struct kinfo_proc)) {
+        gWriting = NO;
         Record(@"sysctl", mib, @"observed-size-query");
         return result;
     }
@@ -458,11 +511,12 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     size_t count = *oldlenp / sizeof(struct kinfo_proc);
     size_t outputCount = 0;
     size_t hiddenCount = 0;
+    NSMutableArray<NSString *> *hiddenNames = [NSMutableArray array];
     for (size_t i = 0; i < count; i++) {
         BOOL hit = IsSuspiciousProcess(items[i].kp_proc.p_comm);
         if (hit) {
             NSString *process = StringFromPath(items[i].kp_proc.p_comm);
-            Record(@"sysctl", process, gEnabled ? @"simulated-hidden-process" : @"detected");
+            [hiddenNames addObject:process];
             if (gEnabled) {
                 hiddenCount++;
                 continue;
@@ -473,12 +527,14 @@ static BOOL ShouldHidePath(NSString *path, NSString *kind) {
     }
     if (gEnabled) {
         *oldlenp = outputCount * sizeof(struct kinfo_proc);
-        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d hidden=%zu", name[2], hiddenCount],
-            @"simulated-process-list");
-    } else {
-        Record(@"sysctl", [NSString stringWithFormat:@"subtype=%d entries=%zu", name[2], count],
-            @"observed-process-list");
     }
+    NSString *summary = [NSString stringWithFormat:@"subtype=%d %@=%zu", name[2],
+        gEnabled ? @"hidden" : @"entries", gEnabled ? hiddenCount : count];
+    BOOL enabled = gEnabled;
+    gWriting = NO;
+    for (NSString *process in hiddenNames)
+        Record(@"sysctl", process, enabled ? @"simulated-hidden-process" : @"detected");
+    Record(@"sysctl", summary, enabled ? @"simulated-process-list" : @"observed-process-list");
     return result;
 }
 
