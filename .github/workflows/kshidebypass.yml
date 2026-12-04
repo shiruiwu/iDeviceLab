@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# Builds the Theos project stored under KSHideBypass/.
 jobs:
   build:
     runs-on: macos-latest
