@@ -1,0 +1,44 @@
+name: Check standalone Preferences bundle
+on:
+  push:
+    branches: [diagnostics/preferences-link]
+permissions:
+  contents: read
+jobs:
+  link:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Prepare Theos and iPhoneOS 16.5 SDK
+        shell: bash
+        run: |
+          set -eu
+          git clone --quiet --recursive --depth 1 https://github.com/theos/theos.git "$RUNNER_TEMP/theos"
+          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks.git "$RUNNER_TEMP/ios-sdks"
+          git -C "$RUNNER_TEMP/ios-sdks" sparse-checkout set iPhoneOS16.5.sdk
+          mkdir -p "$RUNNER_TEMP/theos/sdks"
+          cp -R "$RUNNER_TEMP/ios-sdks/iPhoneOS16.5.sdk" "$RUNNER_TEMP/theos/sdks/"
+          echo "THEOS=$RUNNER_TEMP/theos" >> "$GITHUB_ENV"
+      - name: Link a standalone settings panel
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/prefs-probe"
+          cd "$RUNNER_TEMP/prefs-probe"
+          cat > Makefile <<'MAKEFILE'
+          TARGET := iphone:clang:16.5:14.0
+          ARCHS := arm64 arm64e
+          include $(THEOS)/makefiles/common.mk
+          BUNDLE_NAME := PanelProbe
+          PanelProbe_FILES := PanelProbe.m
+          PanelProbe_FRAMEWORKS := UIKit Preferences
+          include $(THEOS_MAKE_PATH)/bundle.mk
+          MAKEFILE
+          cat > PanelProbe.m <<'OBJC'
+          #import <Preferences/PSListController.h>
+          @interface PanelProbe : PSListController
+          @end
+          @implementation PanelProbe
+          @end
+          OBJC
+          make all messages=yes 2>&1 | tee "$RUNNER_TEMP/panel-link.log"
