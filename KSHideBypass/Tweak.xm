@@ -8,6 +8,7 @@
 #import <sys/types.h>
 #import <unistd.h>
 #import <stdarg.h>
+#import <fcntl.h>
 #import <errno.h>
 #import <spawn.h>
 #import <UIKit/UIKit.h>
@@ -96,10 +97,21 @@ static FILE *hook_fopen(const char *path, const char *mode) {
 }
 static int hook_open(const char *path, int flags, ...) {
     if (isHiddenPath(path)) { errno = ENOENT; return -1; }
-    va_list ap; va_start(ap, flags);
-    int mode = va_arg(ap, int);
-    va_end(ap);
-    return orig_open(path, flags, mode);
+
+    // open() only receives a third argument when creating a file. Do not read
+    // an absent variadic argument: that is undefined behavior and can crash callers.
+    BOOL hasMode = (flags & O_CREAT) != 0;
+#ifdef O_TMPFILE
+    if ((flags & O_TMPFILE) == O_TMPFILE) hasMode = YES;
+#endif
+    if (hasMode) {
+        va_list ap;
+        va_start(ap, flags);
+        int mode = va_arg(ap, int);
+        va_end(ap);
+        return orig_open(path, flags, mode);
+    }
+    return orig_open(path, flags);
 }
 static int hook_access(const char *path, int mode) {
     if (isHiddenPath(path)) { errno = ENOENT; return -1; }
@@ -118,15 +130,15 @@ static int hook_statfs(const char *path, struct statfs *buf) {
     return orig_statfs(path, buf);
 }
 static pid_t hook_fork(void) {
-    if (P_ON(@"fork", @"enabled", YES)) { errno = ENOSYS; return -1; }
+    if (P_ON(@"fork", @"enabled", NO)) { errno = ENOSYS; return -1; }
     return orig_fork();
 }
 static pid_t hook_vfork(void) {
-    if (P_ON(@"fork", @"enabled", YES)) { errno = ENOSYS; return -1; }
+    if (P_ON(@"fork", @"enabled", NO)) { errno = ENOSYS; return -1; }
     return orig_vfork();
 }
 static int hook_posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa, const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
-    if (P_ON(@"fork", @"enabled", YES)) return -1;
+    if (P_ON(@"fork", @"enabled", NO)) return -1;
     return orig_posix_spawn(pid, path, fa, attr, argv, envp);
 }
 static int hook_sysctl(int *name, u_int namelen, void *oldp, size_t *oldlenp, const void *newp, size_t newlen) {
