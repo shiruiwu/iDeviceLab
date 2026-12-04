@@ -251,22 +251,25 @@ static int hook_dladdr(const void *addr, Dl_info *info) {
 }
 %end
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 %ctor {
     @autoreleasepool {
-        MSHookFunction(&fopen, (void *)hook_fopen, (void **)&orig_fopen);
-        MSHookFunction(&open, (void *)hook_open, (void **)&orig_open);
-        MSHookFunction(&access, (void *)hook_access, (void **)&orig_access);
-        MSHookFunction(&stat, (void *)hook_stat, (void **)&orig_stat);
-        MSHookFunction(&lstat, (void *)hook_lstat, (void **)&orig_lstat);
-        MSHookFunction(&statfs, (void *)hook_statfs, (void **)&orig_statfs);
-        MSHookFunction(&fork, (void *)hook_fork, (void **)&orig_fork);
-        MSHookFunction(&vfork, (void *)hook_vfork, (void **)&orig_vfork);
-        MSHookFunction(&posix_spawn, (void *)hook_posix_spawn, (void **)&orig_posix_spawn);
-        MSHookFunction(&sysctl, (void *)hook_sysctl, (void **)&orig_sysctl);
-        MSHookFunction(&sysctlbyname, (void *)hook_sysctlbyname, (void **)&orig_sysctlbyname);
-        MSHookFunction(&getenv, (void *)hook_getenv, (void **)&orig_getenv);
-        MSHookFunction(&_dyld_image_count, (void *)hook_dyld_image_count, (void **)&orig_dyld_image_count);
-        MSHookFunction(&_dyld_get_image_name, (void *)hook_dyld_get_image_name, (void **)&orig_dyld_get_image_name);
-        MSHookFunction(&dladdr, (void *)hook_dladdr, (void **)&orig_dladdr);
+        MSHookFunction((void *)&fopen, (void *)hook_fopen, (void **)&orig_fopen);
+        MSHookFunction((void *)&open, (void *)hook_open, (void **)&orig_open);
+        MSHookFunction((void *)&access, (void *)hook_access, (void **)&orig_access);
+        MSHookFunction((void *)&stat, (void *)hook_stat, (void **)&orig_stat);
+        MSHookFunction((void *)&lstat, (void *)hook_lstat, (void **)&orig_lstat);
+        MSHookFunction((void *)&statfs, (void *)hook_statfs, (void **)&orig_statfs);
+        MSHookFunction((void *)&fork, (void *)hook_fork, (void **)&orig_fork);
+        MSHookFunction((void *)&vfork, (void *)hook_vfork, (void **)&orig_vfork);
+        MSHookFunction((void *)&posix_spawn, (void *)hook_posix_spawn, (void **)&orig_posix_spawn);
+        MSHookFunction((void *)&sysctl, (void *)hook_sysctl, (void **)&orig_sysctl);
+        MSHookFunction((void *)&sysctlbyname, (void *)hook_sysctlbyname, (void **)&orig_sysctlbyname);
+        MSHookFunction((void *)&getenv, (void *)hook_getenv, (void **)&orig_getenv);
+        MSHookFunction((void *)&_dyld_image_count, (void *)hook_dyld_image_count, (void **)&orig_dyld_image_count);
+        MSHookFunction((void *)&_dyld_get_image_name, (void *)hook_dyld_get_image_name, (void **)&orig_dyld_get_image_name);
+        MSHookFunction((void *)&dladdr, (void *)hook_dladdr, (void **)&orig_dladdr);
     }
 }
+#pragma clang diagnostic pop
