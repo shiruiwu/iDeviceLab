@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>items</key>
+    <array>
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>越狱检测屏蔽</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>filehide.enabled</string>
+            <key>label</key><string>隐藏越狱文件路径</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>fork.enabled</string>
+            <key>label</key><string>fork/vfork/spawn 绕过</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>dyldhide.enabled</string>
+            <key>label</key><string>隐藏注入库镜像</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>urlhide.enabled</string>
+            <key>label</key><string>屏蔽 Cydia/Sileo URL</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>sysctl.enabled</string>
+            <key>label</key><string>sysctl 检测绕过</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSSwitchCell</string>
+            <key>default</key><true/>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>env.enabled</string>
+            <key>label</key><string>屏蔽 DYLD 环境变量</string>
+        </dict>
+
+        <dict>
+            <key>cell</key><string>PSGroupCell</string>
+            <key>label</key><string>参数注入（示例，可无限扩展）</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSEditTextCell</string>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>spoof.model</string>
+            <key>label</key><string>伪装机型</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSEditTextCell</string>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>spoof.systemVersion</string>
+            <key>label</key><string>伪装系统版本</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSEditTextCell</string>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>spoof.screenW</string>
+            <key>label</key><string>屏幕宽</string>
+        </dict>
+        <dict>
+            <key>cell</key><string>PSEditTextCell</string>
+            <key>defaults</key><string>com.yg.kshidebypass</string>
+            <key>key</key><string>spoof.screenH</string>
+            <key>label</key><string>屏幕高</string>
+        </dict>
+    </array>
+    <key>title</key><string>快手屏蔽</string>
+</dict>
+</plist>
