@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = KSHideBypass
 KSHideBypass_FILES = Tweak.xm ParamRegistry.mm
-KSHideBypass_CFLAGS = -fobjc-arc
+KSHideBypass_CFLAGS = -fobjc-arc -Wno-error=deprecated-declarations
 KSHideBypass_LIBRARIES = substrate
 KSHideBypass_FRAMEWORKS = UIKit Foundation
 
