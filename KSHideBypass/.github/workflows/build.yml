@@ -1,0 +1,46 @@
+name: Build KSHideBypass
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install ldid dpkg
+
+      - name: Setup Theos
+        run: |
+          export THEOS="$HOME/theos"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+          if [ ! -d "$THEOS/.git" ]; then
+            git clone --recursive --depth 1 https://github.com/theos/theos.git "$THEOS"
+          fi
+
+      - name: Download iOS SDK 16.5 (contains Preferences.framework)
+        run: |
+          export THEOS="$HOME/theos"
+          mkdir -p "$THEOS/sdks"
+          rm -rf /tmp/theos-sdks
+          git clone --depth 1 --filter=tree:0 https://github.com/theos/sdks.git /tmp/theos-sdks
+          git -C /tmp/theos-sdks sparse-checkout set iPhoneOS16.5.sdk
+          cp -r /tmp/theos-sdks/iPhoneOS16.5.sdk "$THEOS/sdks/"
+
+      - name: Build package
+        run: |
+          export THEOS="$HOME/theos"
+          export PATH="$THEOS/bin:$PATH"
+          make clean || true
+          make package -j"$(sysctl -n hw.ncpu)"
+
+      - name: Upload deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: KSHideBypass-deb
+          path: packages/*.deb
+          if-no-files-found: error
