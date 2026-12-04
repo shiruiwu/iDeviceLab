@@ -1,0 +1,27 @@
+name: Build KSHideBypass
+on:
+  push:
+    branches:
+      - build/kshidebypass
+    paths:
+      - 'KSHideBypass/**'
+      - '.github/workflows/kshidebypass.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Debian package
+        run: |
+          cd KSHideBypass
+          chmod +x build.sh
+          ./build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KSHideBypass-deb
+          path: KSHideBypass/packages/*.deb
+          if-no-files-found: error
+          retention-days: 14
