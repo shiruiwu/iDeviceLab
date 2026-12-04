@@ -11,15 +11,9 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-22.04
-    env:
-      TARGET_CC: clang
-      TARGET_CXX: clang++
-      TARGET_LD: clang
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Install ldid build dependency
-        run: sudo apt-get update && sudo apt-get install -y libplist-dev
       - name: Build Debian package
         run: |
           cd KSHideBypass
