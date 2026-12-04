@@ -26,12 +26,16 @@ jobs:
           mkdir -p "$RUNNER_TEMP/prefs-probe"
           cd "$RUNNER_TEMP/prefs-probe"
           cat > Makefile <<'MAKEFILE'
-          TARGET := iphone:clang:16.5:14.0
+          TARGET := iphone:clang:latest:15.0
+          THEOS_PACKAGE_SCHEME := rootless
           ARCHS := arm64 arm64e
           include $(THEOS)/makefiles/common.mk
           BUNDLE_NAME := PanelProbe
           PanelProbe_FILES := PanelProbe.m
-          PanelProbe_FRAMEWORKS := UIKit Preferences
+          PanelProbe_FRAMEWORKS := UIKit
+          PanelProbe_PRIVATE_FRAMEWORKS := Preferences
+          PanelProbe_CFLAGS := -fobjc-arc
+          PanelProbe_INSTALL_PATH := /Library/PreferenceBundles
           include $(THEOS_MAKE_PATH)/bundle.mk
           MAKEFILE
           cat > PanelProbe.m <<'OBJC'
