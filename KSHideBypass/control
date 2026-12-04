@@ -1,6 +1,6 @@
 Package: com.yg.kshidebypass
 Name: KSHideBypass
-Version: 1.0.1
+Version: 1.0.2
 Architecture: iphoneos-arm64
 Description: 屏蔽越狱检测 + 可扩展参数注入框架
 Maintainer: YG <yg@localhost>
