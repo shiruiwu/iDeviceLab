@@ -12,6 +12,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-22.04
+    env:
+      TARGET_CC: clang
+      TARGET_CXX: clang++
+      TARGET_LD: clang
     steps:
       - uses: actions/checkout@v4
       - name: Install ldid build dependency
