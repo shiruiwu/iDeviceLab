@@ -47,10 +47,6 @@ static const char *g_hiddenDylibFragments[] = {
     NULL
 };
 
-static BOOL str_contains(const char *hay, const char *needle) {
-    return (hay && needle && strstr(hay, needle) != NULL);
-}
-
 static BOOL isHiddenPath(const char *p) {
     if (!p || !P_ON(@"filehide", @"enabled", YES)) return NO;
     for (int i = 0; g_hiddenPathFragments[i]; i++)
