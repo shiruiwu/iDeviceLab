@@ -14,6 +14,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - name: Install ldid build dependency
+        run: sudo apt-get update && sudo apt-get install -y libplist-dev
       - name: Build Debian package
         run: |
           cd KSHideBypass
