@@ -17,6 +17,22 @@
 #define P_ON(ns, key, def) \
     [[ParamRegistry shared] boolForKey:[NSString stringWithFormat:@"%@.%@", ns, key] default:def]
 
+// C-level hooks use cached flags only; they never call Objective-C/Foundation.
+static BOOL g_filehideEnabled = NO;
+static BOOL g_forkEnabled = NO;
+static BOOL g_sysctlEnabled = NO;
+static BOOL g_envEnabled = NO;
+static BOOL g_dyldhideEnabled = NO;
+
+static void refreshCFlags(void) {
+    ParamRegistry *r = [ParamRegistry shared];
+    g_filehideEnabled = [r boolForKey:@"filehide.enabled" default:YES];
+    g_forkEnabled = [r boolForKey:@"fork.enabled" default:NO];
+    g_sysctlEnabled = [r boolForKey:@"sysctl.enabled" default:NO];
+    g_envEnabled = [r boolForKey:@"env.enabled" default:NO];
+    g_dyldhideEnabled = [r boolForKey:@"dyldhide.enabled" default:NO];
+}
+
 // ---------- 越狱文件路径表 ----------
 static const char *g_hiddenPathFragments[] = {
     "/Applications/Cydia.app", "/Applications/Sileo.app",
@@ -48,18 +64,28 @@ static const char *g_hiddenDylibFragments[] = {
     NULL
 };
 
+// Called from C hooks: deliberately C-only and safe during file-system callbacks.
 static BOOL isHiddenPath(const char *p) {
-    if (!p || !P_ON(@"filehide", @"enabled", YES)) return NO;
+    if (!p || !g_filehideEnabled) return NO;
     for (int i = 0; g_hiddenPathFragments[i]; i++)
         if (strstr(p, g_hiddenPathFragments[i])) return YES;
+    return NO;
+}
+
+// Foundation-only extension paths are checked only from Objective-C methods.
+static BOOL shouldHidePathObjC(const char *p) {
+    if (isHiddenPath(p)) return YES;
+    if (!p) return NO;
     NSArray *extra = [[ParamRegistry shared] arrayForKey:@"filehide.extraPaths" default:@[]];
-    for (NSString *e in extra)
-        if (strstr(p, [e UTF8String])) return YES;
+    for (NSString *e in extra) {
+        const char *extraPath = [e UTF8String];
+        if (extraPath && extraPath[0] && strstr(p, extraPath)) return YES;
+    }
     return NO;
 }
 
 static BOOL isHiddenDylib(const char *name) {
-    if (!name || !P_ON(@"dyldhide", @"enabled", YES)) return NO;
+    if (!name || !g_dyldhideEnabled) return NO;
     for (int i = 0; g_hiddenDylibFragments[i]; i++)
         if (strstr(name, g_hiddenDylibFragments[i])) return YES;
     return NO;
@@ -130,7 +156,7 @@ static int hook_statfs(const char *path, struct statfs *buf) {
     return orig_statfs(path, buf);
 }
 static pid_t hook_fork(void) {
-    if (P_ON(@"fork", @"enabled", NO)) { errno = ENOSYS; return -1; }
+    if (g_forkEnabled) { errno = ENOSYS; return -1; }
     return orig_fork();
 }
 static pid_t hook_vfork(void) {
@@ -155,13 +181,13 @@ static int hook_sysctlbyname(const char *name, void *oldp, size_t *oldlenp, cons
     return orig_sysctlbyname(name, oldp, oldlenp, newp, newlen);
 }
 static char *hook_getenv(const char *name) {
-    if (name && P_ON(@"env", @"enabled", YES)) {
+    if (name && g_envEnabled) {
         if (strcmp(name, "DYLD_INSERT_LIBRARIES") == 0) return NULL;
     }
     return orig_getenv(name);
 }
 static uint32_t hook_dyld_image_count(void) {
-    if (!P_ON(@"dyldhide", @"enabled", YES)) return orig_dyld_image_count();
+    if (!g_dyldhideEnabled) return orig_dyld_image_count();
     uint32_t total = orig_dyld_image_count(), hidden = 0;
     for (uint32_t i = 0; i < total; i++) {
         const char *n = orig_dyld_get_image_name(i);
@@ -199,11 +225,11 @@ static int hook_dladdr(const void *addr, Dl_info *info) {
 
 %hook NSFileManager
 - (BOOL)fileExistsAtPath:(NSString *)path {
-    if (isHiddenPath(path.UTF8String)) return NO;
+    if (shouldHidePathObjC(path.UTF8String)) return NO;
     return %orig;
 }
 - (BOOL)fileExistsAtPath:(NSString *)path isDirectory:(BOOL *)isDir {
-    if (isHiddenPath(path.UTF8String)) return NO;
+    if (shouldHidePathObjC(path.UTF8String)) return NO;
     return %orig;
 }
 %end
@@ -211,12 +237,12 @@ static int hook_dladdr(const void *addr, Dl_info *info) {
 %hook NSBundle
 - (NSString *)bundlePath {
     NSString *r = %orig;
-    if (isHiddenPath(r.UTF8String)) return nil;
+    if (shouldHidePathObjC(r.UTF8String)) return nil;
     return r;
 }
 - (NSString *)resourcePath {
     NSString *r = %orig;
-    if (isHiddenPath(r.UTF8String)) return nil;
+    if (shouldHidePathObjC(r.UTF8String)) return nil;
     return r;
 }
 %end
@@ -262,22 +288,39 @@ static int hook_dladdr(const void *addr, Dl_info *info) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 %ctor {
-    @autoreleasepool {
-        MSHookFunction((void *)&fopen, (void *)hook_fopen, (void **)&orig_fopen);
-        MSHookFunction((void *)&open, (void *)hook_open, (void **)&orig_open);
-        MSHookFunction((void *)&access, (void *)hook_access, (void **)&orig_access);
-        MSHookFunction((void *)&stat, (void *)hook_stat, (void **)&orig_stat);
-        MSHookFunction((void *)&lstat, (void *)hook_lstat, (void **)&orig_lstat);
-        MSHookFunction((void *)&statfs, (void *)hook_statfs, (void **)&orig_statfs);
-        MSHookFunction((void *)&fork, (void *)hook_fork, (void **)&orig_fork);
-        MSHookFunction((void *)&vfork, (void *)hook_vfork, (void **)&orig_vfork);
-        MSHookFunction((void *)&posix_spawn, (void *)hook_posix_spawn, (void **)&orig_posix_spawn);
-        MSHookFunction((void *)&sysctl, (void *)hook_sysctl, (void **)&orig_sysctl);
-        MSHookFunction((void *)&sysctlbyname, (void *)hook_sysctlbyname, (void **)&orig_sysctlbyname);
-        MSHookFunction((void *)&getenv, (void *)hook_getenv, (void **)&orig_getenv);
-        MSHookFunction((void *)&_dyld_image_count, (void *)hook_dyld_image_count, (void **)&orig_dyld_image_count);
-        MSHookFunction((void *)&_dyld_get_image_name, (void *)hook_dyld_get_image_name, (void **)&orig_dyld_get_image_name);
-        MSHookFunction((void *)&dladdr, (void *)hook_dladdr, (void **)&orig_dladdr);
-    }
+    // Delay initialization until UIKit/Foundation are settled. C hooks below use
+    // cached primitive flags and never message Objective-C objects.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                   dispatch_get_main_queue(), ^{
+        @autoreleasepool {
+            refreshCFlags();
+            %init;
+
+            if (g_filehideEnabled) {
+                MSHookFunction((void *)&fopen, (void *)hook_fopen, (void **)&orig_fopen);
+                MSHookFunction((void *)&open, (void *)hook_open, (void **)&orig_open);
+                MSHookFunction((void *)&access, (void *)hook_access, (void **)&orig_access);
+                MSHookFunction((void *)&stat, (void *)hook_stat, (void **)&orig_stat);
+                MSHookFunction((void *)&lstat, (void *)hook_lstat, (void **)&orig_lstat);
+                MSHookFunction((void *)&statfs, (void *)hook_statfs, (void **)&orig_statfs);
+            }
+            if (g_forkEnabled) {
+                MSHookFunction((void *)&fork, (void *)hook_fork, (void **)&orig_fork);
+                MSHookFunction((void *)&vfork, (void *)hook_vfork, (void **)&orig_vfork);
+                MSHookFunction((void *)&posix_spawn, (void *)hook_posix_spawn, (void **)&orig_posix_spawn);
+            }
+            if (g_sysctlEnabled) {
+                MSHookFunction((void *)&sysctl, (void *)hook_sysctl, (void **)&orig_sysctl);
+                MSHookFunction((void *)&sysctlbyname, (void *)hook_sysctlbyname, (void **)&orig_sysctlbyname);
+            }
+            if (g_envEnabled)
+                MSHookFunction((void *)&getenv, (void *)hook_getenv, (void **)&orig_getenv);
+            if (g_dyldhideEnabled) {
+                MSHookFunction((void *)&_dyld_image_count, (void *)hook_dyld_image_count, (void **)&orig_dyld_image_count);
+                MSHookFunction((void *)&_dyld_get_image_name, (void *)hook_dyld_get_image_name, (void **)&orig_dyld_get_image_name);
+                MSHookFunction((void *)&dladdr, (void *)hook_dladdr, (void **)&orig_dladdr);
+            }
+        }
+    });
 }
 #pragma clang diagnostic pop
